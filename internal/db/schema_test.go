@@ -40,7 +40,7 @@ func TestSchemaStatementsCoverEveryUsedTable(t *testing.T) {
 	// Columns the code names explicitly. If one is missing from the schema, the
 	// matching query works only on a database that was migrated elsewhere.
 	usedColumns := map[string][]string{
-		"apiKeys":              {"allowedProviders", "allowedCombos", "allowedKinds"},
+		"apiKeys":              {"allowedProviders", "allowedCombos", "allowedKinds", "maxTokensPerDay"},
 		"combos":               {"context_length"},
 		"cachedProviderModels": {"kind", "ownedBy", "capabilities", "updatedAt"},
 		"providerConnections":  {"priority", "isActive", "data"},
@@ -63,6 +63,51 @@ func TestSchemaStatementsCoverEveryUsedTable(t *testing.T) {
 				t.Errorf("%s is missing column %q; queries naming it fail on a fresh install", table, col)
 			}
 		}
+	}
+}
+
+// A database created by an older build must keep working after startup adds the
+// token/day column. EnsureSchema is the migration path: CREATE TABLE IF NOT
+// EXISTS leaves the old table alone, then the ALTER TABLE adds the column.
+func TestEnsureSchemaMigratesAPIKeyTokenColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.sqlite")
+	database, err := OpenDatabase(path)
+	if err != nil {
+		t.Fatalf("open old database: %v", err)
+	}
+	defer database.Close()
+
+	// Shape of a database created before maxTokensPerDay existed.
+	if _, err := database.Exec(`CREATE TABLE apiKeys (
+		id TEXT PRIMARY KEY,
+		key TEXT UNIQUE NOT NULL,
+		name TEXT,
+		machineId TEXT,
+		isActive INTEGER DEFAULT 1,
+		createdAt TEXT NOT NULL,
+		allowedProviders TEXT,
+		allowedCombos TEXT,
+		allowedKinds TEXT,
+		allowedModels TEXT,
+		expiresAt TEXT,
+		maxRpm INTEGER,
+		maxRpd INTEGER
+	)`); err != nil {
+		t.Fatalf("create old apiKeys: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO apiKeys (id, key, isActive, createdAt) VALUES ('old', 'sk-old', 1, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert old key: %v", err)
+	}
+
+	if err := EnsureSchema(database); err != nil {
+		t.Fatalf("EnsureSchema on old database: %v", err)
+	}
+	var tokens sql.NullInt64
+	if err := database.QueryRow(`SELECT maxTokensPerDay FROM apiKeys WHERE id = 'old'`).Scan(&tokens); err != nil {
+		t.Fatalf("old row is not readable after migration: %v", err)
+	}
+	if tokens.Valid && tokens.Int64 != 0 {
+		t.Fatalf("old row gained an unexpected token limit: %v", tokens.Int64)
 	}
 }
 
