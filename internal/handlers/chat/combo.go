@@ -273,6 +273,13 @@ func (h *ChatHandler) ApplyComboStrategy(strategy string, models []string, combo
 // index advances only on a new turn (newTurn=true), so a mid-turn tool-use
 // sequence stays on the same provider/model.
 func (h *ChatHandler) applyComboStrategy(strategy string, models []string, comboName string, stickyLimit int, newTurn bool) []string {
+	return h.applyComboStrategyWithContext(strategy, models, comboName, stickyLimit, newTurn, 0)
+}
+
+// applyComboStrategyWithContext adds the prompt-size hint used by
+// context-optimized. The plain applyComboStrategy wrapper keeps the old
+// signature for callers that only need order/load-aware strategies.
+func (h *ChatHandler) applyComboStrategyWithContext(strategy string, models []string, comboName string, stickyLimit int, newTurn bool, promptTokens int) []string {
 	if len(models) <= 1 {
 		return models
 	}
@@ -331,9 +338,7 @@ func (h *ChatHandler) applyComboStrategy(strategy string, models []string, combo
 		// strategy was indistinguishable from fallback, and the label lied.
 		return orderByContextCapacity(models)
 	default:
-		out := make([]string, len(models))
-		copy(out, models)
-		return out
+		return rankComboByStrategy(h, strategy, models, comboName, promptTokens)
 	}
 }
 
@@ -389,7 +394,7 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 	var excludeIDs []string
 
 	// 1. Apply combo rotation strategy first
-	models := h.applyComboStrategy(strategy, comboModels, comboName, stickyLimit, detectNewTurn(body))
+	models := h.applyComboStrategyWithContext(strategy, comboModels, comboName, stickyLimit, detectNewTurn(body), estimatePromptTokens(body))
 
 	// 2. Auto-capability-switch: float models that satisfy the request's required capabilities to the front.
 	// This ensures that if the rotated model lacks required capabilities (e.g., vision), a capable model overrides it.
@@ -428,6 +433,7 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 			if modelInfo == nil {
 				continue
 			}
+			finish := h.beginComboEntry(comboName, entry)
 
 			// Skip unavailable (model-locked) providers
 			if !h.Repo.IsProviderAvailable(modelInfo.Provider, modelInfo.Model) {
@@ -435,6 +441,8 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 				if lastErr == nil {
 					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
 				}
+				h.noteComboFailure(comboName, entry)
+				finish()
 				continue
 			}
 
@@ -483,6 +491,7 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 
 				if err := json.Unmarshal(upstreamBodyJSON, &upstreamBody); err != nil {
 					handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to parse request body")
+					finish()
 					return
 				}
 				upstreamBody["model"] = modelInfo.Model
@@ -539,7 +548,14 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 				break
 			}
 
-			if entrySuccess || ctx.Err() != nil {
+			if entrySuccess {
+				h.noteComboSuccess(comboName, entry)
+				finish()
+				return
+			}
+			h.noteComboFailure(comboName, entry)
+			finish()
+			if ctx.Err() != nil {
 				return
 			}
 		}
@@ -600,7 +616,7 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 	// Connections that failed with a retryable status this request; remaining
 	// combo models must not re-select them (same account = same 429 quota).
 	var excludeIDs []string
-	models := h.applyComboStrategy(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON))
+	models := h.applyComboStrategyWithContext(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON), estimatePromptTokens(bodyJSON))
 	if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 {
 		reordered := ReorderByCapabilities(models, required)
 		models = reordered
@@ -633,6 +649,7 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 			if modelInfo == nil {
 				continue
 			}
+			finish := h.beginComboEntry(comboName, entry)
 
 			// Skip unavailable (model-locked) providers
 			if !h.Repo.IsProviderAvailable(modelInfo.Provider, modelInfo.Model) {
@@ -640,6 +657,8 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 				if lastErr == nil {
 					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
 				}
+				h.noteComboFailure(comboName, entry)
+				finish()
 				continue
 			}
 
@@ -732,7 +751,14 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 				break
 			}
 
-			if entrySuccess || ctx.Err() != nil {
+			if entrySuccess {
+				h.noteComboSuccess(comboName, entry)
+				finish()
+				return
+			}
+			h.noteComboFailure(comboName, entry)
+			finish()
+			if ctx.Err() != nil {
 				return
 			}
 		}

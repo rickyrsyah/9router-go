@@ -68,14 +68,24 @@ flowchart TD
 flowchart LR
     subgraph Strategies
         direction LR
-        S1[sticky] --> S1D["Rotate after N consecutive uses\nDefault N=1\nTracks: Index, ConsecutiveUseCount"]
-        S2[round-robin] --> S2D["Rotate every request\nTracks: rrIdx global counter"]
-        S3[fallback] --> S3D["Original order, no rotation\nCapacity = no-op"]
+        S0[fallback / priority] --> S0D["Stable configured order"]
+        S1[sticky] --> S1D["Rotate after N consecutive uses\nPer-combo Index + ConsecutiveUseCount"]
+        S2[round-robin] --> S2D["Rotate every request\nPer-combo Index + ServingIndex"]
+        S5[random / strict-random] --> S5D["Uniform shuffle; random dedupes first"]
+        S6[least-used / p2c] --> S6D["In-memory in-flight + attempt counters"]
+        S7[lkgp] --> S7D["Last successful entry first"]
+        S8[context-optimized] --> S8D["Smallest context window that fits the prompt"]
+        S3[capacity] --> S3D[">200K context entries first, then configured order"]
         S4[fusion] --> S4D["Multi-panel fan-out + Judge"]
     end
     
-    S1D --> AS["Auto-capability-switch"]
+    S0D --> AS["Auto-capability-switch"]
+    S1D --> AS
     S2D --> AS
+    S5D --> AS
+    S6D --> AS
+    S7D --> AS
+    S8D --> AS
     S3D --> AS
     
     AS --> Detect["scanMessageContent()\nscanContentBlock()"]
