@@ -682,7 +682,7 @@ func (r *Repo) DeleteCombo(id string) error {
 
 // GetAllApiKeys retrieves all API keys.
 func (r *Repo) GetAllApiKeys() ([]*models.APIKey, error) {
-	query := `SELECT id, key, name, machineId, isActive, createdAt, allowedProviders, allowedCombos, allowedKinds, allowedModels, expiresAt, maxRpm, maxRpd FROM apiKeys ORDER BY createdAt DESC`
+	query := `SELECT id, key, name, machineId, isActive, createdAt, allowedProviders, allowedCombos, allowedKinds, allowedModels, expiresAt, maxRpm, maxRpd, maxTokensPerDay FROM apiKeys ORDER BY createdAt DESC`
 	rows, err := r.db.Query(query)
 	if err != nil {
 		return nil, fmt.Errorf("query api keys: %w", err)
@@ -694,9 +694,9 @@ func (r *Repo) GetAllApiKeys() ([]*models.APIKey, error) {
 		var k models.APIKey
 		var allowedProviders, allowedCombos, allowedKinds, allowedModels sql.NullString
 		var expiresAt sql.NullString
-		var maxRpm, maxRpd sql.NullInt64
+		var maxRpm, maxRpd, maxTokensPerDay sql.NullInt64
 		err := rows.Scan(&k.ID, &k.Key, &k.Name, &k.MachineID, &k.IsActive, &k.CreatedAt,
-			&allowedProviders, &allowedCombos, &allowedKinds, &allowedModels, &expiresAt, &maxRpm, &maxRpd)
+			&allowedProviders, &allowedCombos, &allowedKinds, &allowedModels, &expiresAt, &maxRpm, &maxRpd, &maxTokensPerDay)
 		if err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
@@ -716,6 +716,10 @@ func (r *Repo) GetAllApiKeys() ([]*models.APIKey, error) {
 			v := int(maxRpd.Int64)
 			k.MaxRpd = &v
 		}
+		if maxTokensPerDay.Valid && maxTokensPerDay.Int64 > 0 {
+			v := int(maxTokensPerDay.Int64)
+			k.MaxTokensPerDay = &v
+		}
 		keys = append(keys, &k)
 	}
 	return keys, rows.Err()
@@ -723,13 +727,13 @@ func (r *Repo) GetAllApiKeys() ([]*models.APIKey, error) {
 
 // GetApiKeyByID retrieves an API key by its ID.
 func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
-	query := `SELECT id, key, name, machineId, isActive, createdAt, allowedProviders, allowedCombos, allowedKinds, allowedModels, expiresAt, maxRpm, maxRpd FROM apiKeys WHERE id = ?`
+	query := `SELECT id, key, name, machineId, isActive, createdAt, allowedProviders, allowedCombos, allowedKinds, allowedModels, expiresAt, maxRpm, maxRpd, maxTokensPerDay FROM apiKeys WHERE id = ?`
 	row := r.db.QueryRow(query, id)
 	var k models.APIKey
 	var allowedProviders, allowedCombos, allowedKinds, allowedModels sql.NullString
 	var expiresAt sql.NullString
-	var maxRpm, maxRpd sql.NullInt64
-	err := row.Scan(&k.ID, &k.Key, &k.Name, &k.MachineID, &k.IsActive, &k.CreatedAt, &allowedProviders, &allowedCombos, &allowedKinds, &allowedModels, &expiresAt, &maxRpm, &maxRpd)
+	var maxRpm, maxRpd, maxTokensPerDay sql.NullInt64
+	err := row.Scan(&k.ID, &k.Key, &k.Name, &k.MachineID, &k.IsActive, &k.CreatedAt, &allowedProviders, &allowedCombos, &allowedKinds, &allowedModels, &expiresAt, &maxRpm, &maxRpd, &maxTokensPerDay)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -752,12 +756,17 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 		v := int(maxRpd.Int64)
 		k.MaxRpd = &v
 	}
+	if maxTokensPerDay.Valid && maxTokensPerDay.Int64 > 0 {
+		v := int(maxTokensPerDay.Int64)
+		k.MaxTokensPerDay = &v
+	}
 	return &k, nil
 }
 
 // UpdateApiKeyLimits sets the optional expiration timestamp and per-key request
-// rate limits (RPM / RPD). Nil or <= 0 clears the corresponding limit.
-func (r *Repo) UpdateApiKeyLimits(id string, expiresAt *string, maxRpm, maxRpd *int) error {
+// rate limits (RPM / RPD / tokens per day). Nil or <= 0 clears the corresponding
+// limit.
+func (r *Repo) UpdateApiKeyLimits(id string, expiresAt *string, maxRpm, maxRpd, maxTokensPerDay *int) error {
 	var expVal any
 	if expiresAt != nil && *expiresAt != "" {
 		expVal = *expiresAt
@@ -770,9 +779,13 @@ func (r *Repo) UpdateApiKeyLimits(id string, expiresAt *string, maxRpm, maxRpd *
 	if maxRpd != nil && *maxRpd > 0 {
 		rpdVal = *maxRpd
 	}
+	var tokenVal any
+	if maxTokensPerDay != nil && *maxTokensPerDay > 0 {
+		tokenVal = *maxTokensPerDay
+	}
 	_, err := r.db.Exec(
-		"UPDATE apiKeys SET expiresAt = ?, maxRpm = ?, maxRpd = ? WHERE id = ?",
-		expVal, rpmVal, rpdVal, id,
+		"UPDATE apiKeys SET expiresAt = ?, maxRpm = ?, maxRpd = ?, maxTokensPerDay = ? WHERE id = ?",
+		expVal, rpmVal, rpdVal, tokenVal, id,
 	)
 	if err != nil {
 		return fmt.Errorf("update api key limits: %w", err)

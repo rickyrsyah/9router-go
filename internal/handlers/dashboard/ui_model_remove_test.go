@@ -66,12 +66,13 @@ func TestUITestAllModelsAutoDisableRepaintsInPlace(t *testing.T) {
 	body := extractFunction(t, ui, "testAllModels")
 
 	if !strings.Contains(body, "removedModelIds") {
-		t.Fatal("auto-disable must remember which models it removed")
+		t.Fatal("batch result must carry the server-removed model ids")
 	}
-	// Rows drop live: both DELETE paths call the shared drop helper as soon as
-	// the delete lands, not only at the end of the run.
-	if n := strings.Count(body, "dropRemovedRowsFromCache(providerId, removedModelIds)"); n < 3 {
-		t.Errorf("expected the drop helper called from both DELETE paths plus the final sweep, found %d", n)
+	if n := strings.Count(body, "dropRemovedRowsFromCache(providerId, removed)"); n < 1 {
+		t.Errorf("expected the drop helper called from the batch result, found %d", n)
+	}
+	if strings.Contains(body, "method: \"DELETE\"") {
+		t.Error("testAllModels still deletes models per probe; auto-disable is server-owned now")
 	}
 	helper := extractFunction(t, ui, "dropRemovedRowsFromCache")
 	if !strings.Contains(helper, "filter(m => !removed.has(m.modelId))") {
@@ -80,18 +81,6 @@ func TestUITestAllModelsAutoDisableRepaintsInPlace(t *testing.T) {
 	if !strings.Contains(helper, "lastProviderDetail.provider !== providerId") {
 		t.Error("the drop helper must verify the cache belongs to this provider")
 	}
-	if strings.Contains(body, `removed > 0) {
-        // Models were removed server-side, so re-fetch`) {
-		t.Error("auto-disable still re-fetches the whole provider")
-	}
-	// Both DELETE paths must record the id in removedModelIds. The response
-	// path forgot this, so disabled rows stayed on screen until a manual
-	// refresh — the exact "auto-disable does nothing until I reload" bug.
-	if !strings.Contains(body, `removed++;
-          removedModelIds.add(modelId);`) {
-		t.Error("the successful-test path does not record removed ids; rows linger until a manual refresh")
-	}
-	// Exactly one refresh call at the end of the run, shared by both branches.
 	if n := strings.Count(body, "renderProviderDetailRefresh()"); n < 2 {
 		t.Errorf("expected in-flight row repaints plus a final one, found %d refresh calls", n)
 	}

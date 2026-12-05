@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"context"
+
 	"9router/proxy/internal/log"
 	json "encoding/json/v2"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 
 	"9router/proxy/internal/constants"
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/pricing"
 	"9router/proxy/internal/translator"
 	"9router/proxy/internal/usagetracker"
@@ -19,12 +22,12 @@ import (
 var dailyUsageMu sync.Mutex
 
 // LogUsage is the exported method to persist a usage record and update connection metadata.
-func (h *ChatHandler) LogUsage(info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
-	h.logUsage(info, usage, latencyMs, requestBody, metrics)
+func (h *ChatHandler) LogUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
+	h.logUsage(ctx, info, usage, latencyMs, requestBody, metrics)
 }
 
 // logUsage persists a usage record and updates connection metadata.
-func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
+func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
 	if usage == nil {
 		usage = &translator.OpenAIUsage{}
 	}
@@ -54,6 +57,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 	}
 
 	totalTokens := usage.PromptTokens + usage.CompletionTokens
+	middleware.ChargeTokens(ctx, totalTokens)
 	cost := pricing.EstimateCost(info.Model, usage.PromptTokens, usage.CompletionTokens)
 	metaJSON := fmt.Sprintf(`{"provider":"%s","model":"%s","connectionId":"%s"}`, info.Provider, info.Model, info.ConnectionID)
 

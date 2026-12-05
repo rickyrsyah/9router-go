@@ -48,7 +48,8 @@ func setupResponsesTestDB(t *testing.T) (*sql.DB, func()) {
 			allowedModels TEXT,
 			expiresAt TEXT,
 			maxRpm INTEGER,
-			maxRpd INTEGER
+			maxRpd INTEGER,
+			maxTokensPerDay INTEGER
 		)`,
 		`CREATE TABLE providerConnections (
 			id TEXT PRIMARY KEY,

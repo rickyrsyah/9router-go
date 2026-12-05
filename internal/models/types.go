@@ -89,6 +89,8 @@ type APIKey struct {
 	ExpiresAt *string `json:"expiresAt,omitempty"`
 	MaxRpm    *int    `json:"maxRpm,omitempty"`
 	MaxRpd    *int    `json:"maxRpd,omitempty"`
+	// MaxTokensPerDay caps completed prompt+completion tokens per UTC day.
+	MaxTokensPerDay *int `json:"maxTokensPerDay,omitempty"`
 }
 
 // IsExpired reports whether this key has a configured ExpiresAt timestamp in

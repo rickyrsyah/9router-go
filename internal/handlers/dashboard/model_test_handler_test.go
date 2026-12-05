@@ -177,7 +177,8 @@ func TestHandleTestProviderModels_NoModels(t *testing.T) {
 
 // TestHandleTestProviderModels_ExplicitModelsMissingConn exercises the
 // explicit-models path: the handler should still run and return per-model
-// results (all failing) without panicking when no connection exists.
+// results without panicking when no connection exists. A single unreachable
+// probe is a transient failure, so the batch contract returns 429, not 200.
 func TestHandleTestProviderModels_ExplicitModelsMissingConn(t *testing.T) {
 	_, _, r := setupTestDashboard(t)
 
@@ -190,12 +191,11 @@ func TestHandleTestProviderModels_ExplicitModelsMissingConn(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d body=%s", w.Code, w.Body.String())
 	}
 	var payload struct {
 		Results []modelTestResult `json:"results"`
-		Summary map[string]int    `json:"summary"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode response: %v", err)

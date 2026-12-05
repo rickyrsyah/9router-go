@@ -42,7 +42,8 @@ func setupTestDB(t *testing.T) (*sql.DB, func()) {
 			allowedModels TEXT,
 			expiresAt TEXT,
 			maxRpm INTEGER,
-			maxRpd INTEGER
+			maxRpd INTEGER,
+			maxTokensPerDay INTEGER
 		);`,
 	}
 

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,33 +32,57 @@ func TestKeyRateLimiterRPMAndRPD(t *testing.T) {
 	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
 	// RPM = 2
-	if ok, _, _ := lim.Allow("k1", 2, 0, t0); !ok {
+	if ok, _, _ := lim.Allow("k1", 2, 0, 0, t0); !ok {
 		t.Fatal("1st request should be allowed")
 	}
-	if ok, _, _ := lim.Allow("k1", 2, 0, t0.Add(10*time.Second)); !ok {
+	if ok, _, _ := lim.Allow("k1", 2, 0, 0, t0.Add(10*time.Second)); !ok {
 		t.Fatal("2nd request should be allowed")
 	}
-	if ok, _, retry := lim.Allow("k1", 2, 0, t0.Add(20*time.Second)); ok || retry < 1 {
+	if ok, _, retry := lim.Allow("k1", 2, 0, 0, t0.Add(20*time.Second)); ok || retry < 1 {
 		t.Fatalf("3rd request within 1m should be rejected with retry>=1, got ok=%v retry=%d", ok, retry)
 	}
 	// After 61s, window slides and allows again.
-	if ok, _, _ := lim.Allow("k1", 2, 0, t0.Add(61*time.Second)); !ok {
+	if ok, _, _ := lim.Allow("k1", 2, 0, 0, t0.Add(61*time.Second)); !ok {
 		t.Fatal("request after 61s should be allowed")
 	}
 
 	// RPD = 2
-	if ok, _, _ := lim.Allow("k2", 0, 2, t0); !ok {
+	if ok, _, _ := lim.Allow("k2", 0, 2, 0, t0); !ok {
 		t.Fatal("1st daily request should be allowed")
 	}
-	if ok, _, _ := lim.Allow("k2", 0, 2, t0.Add(2*time.Minute)); !ok {
+	if ok, _, _ := lim.Allow("k2", 0, 2, 0, t0.Add(2*time.Minute)); !ok {
 		t.Fatal("2nd daily request should be allowed")
 	}
-	if ok, _, retry := lim.Allow("k2", 0, 2, t0.Add(5*time.Minute)); ok || retry < 1 {
+	if ok, _, retry := lim.Allow("k2", 0, 2, 0, t0.Add(5*time.Minute)); ok || retry < 1 {
 		t.Fatalf("3rd daily request should be rejected, got ok=%v retry=%d", ok, retry)
 	}
 	// Next UTC day resets counter.
-	if ok, _, _ := lim.Allow("k2", 0, 2, t0.Add(24*time.Hour)); !ok {
+	if ok, _, _ := lim.Allow("k2", 0, 2, 0, t0.Add(24*time.Hour)); !ok {
 		t.Fatal("request on next UTC day should be allowed")
+	}
+}
+
+func TestKeyRateLimiterDailyTokensAndSink(t *testing.T) {
+	lim := NewKeyRateLimiter()
+	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+	if ok, _, _ := lim.Allow("k3", 0, 0, 100, t0); !ok {
+		t.Fatal("request within token budget should be allowed")
+	}
+	lim.ChargeTokens("k3", 100, t0)
+	if ok, reason, retry := lim.Allow("k3", 0, 0, 100, t0.Add(time.Hour)); ok || retry < 1 {
+		t.Fatalf("request over token budget should be rejected, got ok=%v reason=%q retry=%d", ok, reason, retry)
+	}
+	if ok, _, _ := lim.Allow("k3", 0, 0, 100, t0.Add(24*time.Hour)); !ok {
+		t.Fatal("token budget should reset on the next UTC day")
+	}
+
+	ChargeTokens(lim.WithTokenChargeSink(context.Background(), "k4"), 25)
+	lim.mu.Lock()
+	got := lim.buckets["k4"].dayTokens
+	lim.mu.Unlock()
+	if got != 25 {
+		t.Fatalf("token sink charged %d, want 25", got)
 	}
 }
 
@@ -69,7 +94,7 @@ func TestRequireApiKeyRejectsExpiredAndEnforcesRPM(t *testing.T) {
 		t.Fatalf("create expired key: %v", err)
 	}
 	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	if err := repo.UpdateApiKeyLimits("id-exp", &past, nil, nil); err != nil {
+	if err := repo.UpdateApiKeyLimits("id-exp", &past, nil, nil, nil); err != nil {
 		t.Fatalf("set expiry: %v", err)
 	}
 
@@ -77,7 +102,7 @@ func TestRequireApiKeyRejectsExpiredAndEnforcesRPM(t *testing.T) {
 		t.Fatalf("create rpm key: %v", err)
 	}
 	rpm := 1
-	if err := repo.UpdateApiKeyLimits("id-rpm", nil, &rpm, nil); err != nil {
+	if err := repo.UpdateApiKeyLimits("id-rpm", nil, &rpm, nil, nil); err != nil {
 		t.Fatalf("set rpm: %v", err)
 	}
 
@@ -112,5 +137,42 @@ func TestRequireApiKeyRejectsExpiredAndEnforcesRPM(t *testing.T) {
 	}
 	if rec2.Header().Get("Retry-After") == "" {
 		t.Fatal("expected Retry-After header on 429 response")
+	}
+}
+
+func TestRequireApiKeyEnforcesDailyTokenBudget(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	if _, err := repo.CreateApiKeyWithDetails("id-tokens", "sk-token-key", "Token Limited"); err != nil {
+		t.Fatalf("create token key: %v", err)
+	}
+	tokens := 10
+	if err := repo.UpdateApiKeyLimits("id-tokens", nil, nil, nil, &tokens); err != nil {
+		t.Fatalf("set token limit: %v", err)
+	}
+
+	handler := RequireApiKey(repo)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ChargeTokens(r.Context(), 10)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req1 := httptest.NewRequest("GET", "/v1/models", nil)
+	req1.Header.Set("Authorization", "Bearer sk-token-key")
+	rec1 := httptest.NewRecorder()
+	handler.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first token request status = %d, want 200", rec1.Code)
+	}
+
+	req2 := httptest.NewRequest("GET", "/v1/models", nil)
+	req2.Header.Set("Authorization", "Bearer sk-token-key")
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("second token request status = %d, want 429 (%s)", rec2.Code, rec2.Body.String())
+	}
+	if rec2.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After on token-limit 429")
 	}
 }
