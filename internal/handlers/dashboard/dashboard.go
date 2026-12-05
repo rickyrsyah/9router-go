@@ -264,6 +264,20 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(content)
 }
 
+// ServeServiceWorker answers the browser's /sw.js probe. The dashboard does
+// not register a service worker, but a stale PWA registration from an older
+// deployment keeps requesting this path, which showed up as a repeated 404 in
+// the Console Log tab. Returning a real JavaScript file lets that registration
+// install, activate, and unregister itself.
+func (h *Handler) ServeServiceWorker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(`/* 9Router dashboard does not use a service worker. */
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.registration.unregister()));
+`))
+}
+
 // ServeProviderLogo serves an embedded provider brand image from
 // ui/providers/{id}.{webp,png}. It is a plain static asset: the same bytes go to
 // every caller, so there is nothing to authorise beyond the request itself.
