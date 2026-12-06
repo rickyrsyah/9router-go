@@ -55,7 +55,7 @@ func TestCheckUpdate_Manifest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		manifest := map[string]any{
 			"latestVersion": "2.0.0",
-			"downloadUrl":   "https://github.com/arewedaks/9router-go/releases/download/v2.0.0/9router-go-linux-amd64",
+			"downloadUrl":   "https://github.com/rickyrsyah/9router-go/releases/download/v2.0.0/9router-go-linux-amd64",
 			"releaseNotes":  "Major release 2.0.0",
 			"sha256":        "abcdef123456",
 		}
@@ -78,7 +78,7 @@ func TestCheckUpdate_Manifest(t *testing.T) {
 	if info.LatestVersion != "2.0.0" {
 		t.Errorf("expected latestVersion 2.0.0, got %s", info.LatestVersion)
 	}
-	if info.DownloadURL != "https://github.com/arewedaks/9router-go/releases/download/v2.0.0/9router-go-linux-amd64" {
+	if info.DownloadURL != "https://github.com/rickyrsyah/9router-go/releases/download/v2.0.0/9router-go-linux-amd64" {
 		t.Errorf("expected downloadUrl, got %s", info.DownloadURL)
 	}
 }
@@ -239,9 +239,9 @@ func TestAutoUpdate_StatusAndToggle(t *testing.T) {
 
 func TestVerifyTrustedSourceAcceptsOwnReleases(t *testing.T) {
 	ok := []string{
-		"https://github.com/arewedaks/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
+		"https://github.com/rickyrsyah/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
 		"https://objects.githubusercontent.com/github-production-release-asset/123/9router-go-linux-amd64",
-		"https://raw.githubusercontent.com/arewedaks/9router-go/main/version.json",
+		"https://raw.githubusercontent.com/rickyrsyah/9router-go/main/version.json",
 	}
 	for _, u := range ok {
 		if err := verifyTrustedSource(u); err != nil {
@@ -255,13 +255,16 @@ func TestVerifyTrustedSourceRejectsForeignRepos(t *testing.T) {
 		// The project this repo was derived from. Installing it would erase
 		// every local change.
 		"https://github.com/luqman-v1/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
+		// The ancestor project this fork replaced. Its assets carry the same
+		// names, so accepting one would overwrite this build with upstream's.
+		"https://github.com/arewedaks/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
 		"https://github.com/attacker/9router-go/releases/download/v9.9.9/9router-go-linux-amd64",
 		// Plain HTTP must never be trusted: the binary would be swappable in transit.
-		"http://github.com/arewedaks/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
+		"http://github.com/rickyrsyah/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
 		// Look-alike attacker host.
-		"https://evil.example.com/arewedaks/9router-go/9router-go-linux-amd64",
+		"https://evil.example.com/rickyrsyah/9router-go/9router-go-linux-amd64",
 		// Owner appears only as a query parameter, not the path.
-		"https://evil.example.com/x?u=/arewedaks/9router-go/",
+		"https://evil.example.com/x?u=/rickyrsyah/9router-go/",
 	}
 	for _, u := range bad {
 		if err := verifyTrustedSource(u); err == nil {
@@ -316,10 +319,10 @@ func TestPerformSelfUpdateRefusesUntrustedURL(t *testing.T) {
 // The defaults must point at this project. A regression here is silent: updates
 // would keep working while installing the wrong project's binary.
 func TestDefaultsPointAtThisProject(t *testing.T) {
-	if !strings.Contains(DefaultUpdateURL, "arewedaks/9router-go") {
+	if !strings.Contains(DefaultUpdateURL, "rickyrsyah/9router-go") {
 		t.Errorf("DefaultUpdateURL = %q, want this project's manifest", DefaultUpdateURL)
 	}
-	if DefaultGitHubRepo != "arewedaks/9router-go" {
+	if DefaultGitHubRepo != "rickyrsyah/9router-go" {
 		t.Errorf("DefaultGitHubRepo = %q, want this project", DefaultGitHubRepo)
 	}
 	if strings.Contains(DefaultUpdateURL, "luqman") || strings.Contains(DefaultGitHubRepo, "luqman") {
@@ -331,13 +334,17 @@ func TestDefaultsPointAtThisProject(t *testing.T) {
 // the Releases API returns asset URLs that carry no owner, meaning ownership
 // is only verifiable from the slug that was requested.
 func TestUpdateRepoOverrideIsValidated(t *testing.T) {
-	if !repoIsTrusted("arewedaks/9router-go") {
+	if !repoIsTrusted("rickyrsyah/9router-go") {
 		t.Error("the project's own repo is not trusted")
 	}
 	for _, bad := range []string{
 		"luqman-v1/9router-go",
 		"attacker/9router-go",
-		"arewedaks-evil/9router-go",
+		// The ancestor project this fork descends from. Its releases carry the
+		// same asset names, so trusting it would let one update replace this
+		// fork's binary with upstream's.
+		"arewedaks/9router-go",
+		"rickyrsyah-evil/9router-go",
 		"justaname",
 		"",
 	} {
@@ -496,7 +503,7 @@ func TestUpdateURLPointsAtTheDefaultBranch(t *testing.T) {
 		t.Errorf("DefaultUpdateBranch is %q; this project's default branch is main",
 			DefaultUpdateBranch)
 	}
-	if !strings.HasPrefix(DefaultUpdateURL, "https://raw.githubusercontent.com/arewedaks/9router-go/") {
+	if !strings.HasPrefix(DefaultUpdateURL, "https://raw.githubusercontent.com/rickyrsyah/9router-go/") {
 		t.Errorf("DefaultUpdateURL %q does not point at this project", DefaultUpdateURL)
 	}
 }
@@ -510,8 +517,8 @@ func TestUpdateURLPointsAtTheDefaultBranch(t *testing.T) {
 
 func TestLooksLikeDirectAsset(t *testing.T) {
 	direct := []string{
-		"https://github.com/arewedaks/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
-		"https://github.com/arewedaks/9router-go/releases/download/v1.0.0/x.sha256",
+		"https://github.com/rickyrsyah/9router-go/releases/download/v1.8.18/9router-go-linux-amd64",
+		"https://github.com/rickyrsyah/9router-go/releases/download/v1.0.0/x.sha256",
 	}
 	for _, u := range direct {
 		if !looksLikeDirectAsset(u) {
@@ -520,9 +527,9 @@ func TestLooksLikeDirectAsset(t *testing.T) {
 	}
 
 	pages := []string{
-		"https://github.com/arewedaks/9router-go/releases/latest",
-		"https://github.com/arewedaks/9router-go/releases/tag/v1.8.18",
-		"https://raw.githubusercontent.com/arewedaks/9router-go/main/version.json",
+		"https://github.com/rickyrsyah/9router-go/releases/latest",
+		"https://github.com/rickyrsyah/9router-go/releases/tag/v1.8.18",
+		"https://raw.githubusercontent.com/rickyrsyah/9router-go/main/version.json",
 	}
 	for _, u := range pages {
 		if looksLikeDirectAsset(u) {

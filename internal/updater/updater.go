@@ -50,23 +50,33 @@ var CurrentVersion = "1.10.33"
 // debug.
 const DefaultUpdateBranch = "main"
 
+// DefaultRepoSlug is the repository this build takes its updates from, as a
+// GitHub "owner/name" slug. Both the manifest URL and the Releases API fallback
+// derive from it so the two cannot disagree.
+const DefaultRepoSlug = "rickyrsyah/9router-go"
+
 // DefaultUpdateURL is the primary remote version manifest URL.
 //
 // It must point at the repository this dashboard was built from: the updater
 // replaces the running binary, so reading another project's manifest would
 // silently downgrade a customised build to that project's release. Override
 // with UPDATE_URL.
-var DefaultUpdateURL = "https://raw.githubusercontent.com/arewedaks/9router-go/" + DefaultUpdateBranch + "/version.json"
+var DefaultUpdateURL = "https://raw.githubusercontent.com/" + DefaultRepoSlug + "/" + DefaultUpdateBranch + "/version.json"
 
 // DefaultGitHubRepo is the repository for GitHub Releases API fallback.
 // Override with UPDATE_REPO.
-var DefaultGitHubRepo = "arewedaks/9router-go"
+var DefaultGitHubRepo = DefaultRepoSlug
 
 // TrustedUpdateOwners are the GitHub owners whose release assets may be
 // installed. A manifest or release pointing anywhere else is refused: the
 // dashboard runs with the operator's credentials and must never be talked into
 // replacing its own binary by a third party.
-var TrustedUpdateOwners = []string{"arewedaks"}
+//
+// Only this fork's owner is listed. The ancestor project is deliberately absent:
+// its releases carry the same asset names, so trusting it would let a stale
+// manifest install an upstream binary over this fork's build and erase every
+// local change in one update.
+var TrustedUpdateOwners = []string{"rickyrsyah"}
 
 // DefaultCheckInterval is the periodic background update check interval.
 //
