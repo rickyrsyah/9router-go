@@ -1,8 +1,8 @@
 # 9router-go
 
-[![CI](https://github.com/arewedaks/9router-go/actions/workflows/ci.yml/badge.svg)](https://github.com/arewedaks/9router-go/actions/workflows/ci.yml)
-[![Release](https://github.com/arewedaks/9router-go/actions/workflows/release.yml/badge.svg)](https://github.com/arewedaks/9router-go/actions/workflows/release.yml)
-[![Latest release](https://img.shields.io/github/v/release/arewedaks/9router-go)](https://github.com/arewedaks/9router-go/releases/latest)
+[![CI](https://github.com/rickyrsyah/9router-go/actions/workflows/ci.yml/badge.svg)](https://github.com/rickyrsyah/9router-go/actions/workflows/ci.yml)
+[![Release](https://github.com/rickyrsyah/9router-go/actions/workflows/release.yml/badge.svg)](https://github.com/rickyrsyah/9router-go/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/rickyrsyah/9router-go)](https://github.com/rickyrsyah/9router-go/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-lightgrey)](#install)
@@ -26,7 +26,7 @@ Drop-in for the [9Router](https://github.com/decolua/9router) Next.js gateway: s
 
 ```bash
 # install
-curl -fsSL https://raw.githubusercontent.com/arewedaks/9router-go/HEAD/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/rickyrsyah/9router-go/HEAD/scripts/install.sh | bash
 
 # run
 9router-go
@@ -191,19 +191,19 @@ Installs the pre-built binary for your OS/arch into `~/.local/bin`, verifies it
 runs, and wires up `PATH` — no Go toolchain required:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/arewedaks/9router-go/HEAD/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/rickyrsyah/9router-go/HEAD/scripts/install.sh | bash
 ```
 
 Pin a specific version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/arewedaks/9router-go/HEAD/scripts/install.sh | bash -s -- --version 1.9.35
+curl -fsSL https://raw.githubusercontent.com/rickyrsyah/9router-go/HEAD/scripts/install.sh | bash -s -- --version 1.9.35
 ```
 
 Auto-start on boot (systemd unit + enable, run as root):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/arewedaks/9router-go/HEAD/scripts/install.sh | sudo bash -s -- --service
+curl -fsSL https://raw.githubusercontent.com/rickyrsyah/9router-go/HEAD/scripts/install.sh | sudo bash -s -- --service
 ```
 
 The service can also be managed after install directly through the binary:
@@ -215,22 +215,22 @@ sudo 9router-go service uninstall   # stop + disable + remove unit
 ```
 
 ### Option 1: Pre-built binaries
-Download the latest binary for your OS and architecture from [GitHub Releases](https://github.com/arewedaks/9router-go/releases/latest):
+Download the latest binary for your OS and architecture from [GitHub Releases](https://github.com/rickyrsyah/9router-go/releases/latest):
 
 | Platform | Architecture | Binary |
 |----------|--------------|--------|
-| **Linux** | x86_64 (`amd64`) | [`9router-go-linux-amd64`](https://github.com/arewedaks/9router-go/releases/latest/download/9router-go-linux-amd64) |
-| **Linux** | ARM64 (`arm64`) | [`9router-go-linux-arm64`](https://github.com/arewedaks/9router-go/releases/latest/download/9router-go-linux-arm64) |
-| **macOS** | Apple Silicon (`arm64`) | [`9router-go-darwin-arm64`](https://github.com/arewedaks/9router-go/releases/latest/download/9router-go-darwin-arm64) |
-| **macOS** | Intel (`amd64`) | [`9router-go-darwin-amd64`](https://github.com/arewedaks/9router-go/releases/latest/download/9router-go-darwin-amd64) |
-| **Windows** | x86_64 (`amd64`) | [`9router-go-windows-amd64.exe`](https://github.com/arewedaks/9router-go/releases/latest/download/9router-go-windows-amd64.exe) |
+| **Linux** | x86_64 (`amd64`) | [`9router-go-linux-amd64`](https://github.com/rickyrsyah/9router-go/releases/latest/download/9router-go-linux-amd64) |
+| **Linux** | ARM64 (`arm64`) | [`9router-go-linux-arm64`](https://github.com/rickyrsyah/9router-go/releases/latest/download/9router-go-linux-arm64) |
+| **macOS** | Apple Silicon (`arm64`) | [`9router-go-darwin-arm64`](https://github.com/rickyrsyah/9router-go/releases/latest/download/9router-go-darwin-arm64) |
+| **macOS** | Intel (`amd64`) | [`9router-go-darwin-amd64`](https://github.com/rickyrsyah/9router-go/releases/latest/download/9router-go-darwin-amd64) |
+| **Windows** | x86_64 (`amd64`) | [`9router-go-windows-amd64.exe`](https://github.com/rickyrsyah/9router-go/releases/latest/download/9router-go-windows-amd64.exe) |
 
 **One-liner download (Linux / macOS):**
 ```bash
 # Detect OS & Arch, download to ./9router-go and make executable
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
-curl -sL "https://github.com/arewedaks/9router-go/releases/latest/download/9router-go-${OS}-${ARCH}" -o 9router-go
+curl -sL "https://github.com/rickyrsyah/9router-go/releases/latest/download/9router-go-${OS}-${ARCH}" -o 9router-go
 chmod +x 9router-go
 ```
 
@@ -246,12 +246,12 @@ docker build -t 9router-go . && docker run -d \
 
 ### Option 3: Go install
 ```bash
-go install github.com/arewedaks/9router-go/cmd/9router-go@latest
+go install github.com/rickyrsyah/9router-go/cmd/9router-go@latest
 ```
 
 ### Option 4: Build from source
 ```bash
-git clone https://github.com/arewedaks/9router-go.git
+git clone https://github.com/rickyrsyah/9router-go.git
 cd 9router-go
 go build -o 9router-go ./cmd/9router-go/
 ```
