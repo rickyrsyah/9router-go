@@ -1,5 +1,5 @@
 {
-  "latestVersion": "1.10.33",
+  "latestVersion": "1.10.34-rc.1",
   "downloadUrl": "https://github.com/rickyrsyah/9router-go/releases/latest",
-  "releaseNotes": "- chore: bump version to 1.10.33 (30fe78d)\n- fix(dashboard): invalidate combo model catalog after model/combo mutations (8dae4ba)\n- chore(release): version.json -> v1.10.32 (443df36)\n\n---\nUpdate from the dashboard (sidebar button) or run `9router-go --update`."
+  "releaseNotes": "- docs(limits): correct the toolchain in the provider-limits checklist (e9246e9)\n- feat(dashboard): give Provider Limits its own tab with live RPM/RPD/token usage (8c4adf4)\n- feat(limits): add provider-wide RPM, RPD, and daily token budgets (13f1107)\n- docs(changelog): record the update-source move to this fork (63dcf59)\n- docs: name this fork as the release and update source (af22ccf)\n- build(release): derive the manifest URL from the publishing repository (14025f9)\n- fix(updater): point updates at this fork and trust only its owner (9a83157)\n- docs: record the pipeline fix and stop claiming go 1.26 (4c04e32)\n- ci(release): prove the assets before publishing them (1d644be)\n- ci: run on go 1.27, drop the jsonv2 experiment, and cross-compile (81d667a)\n\n---\nUpdate from the dashboard (sidebar button) or run `9router-go --update`."
 }
