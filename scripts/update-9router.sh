@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-REPO="arewedaks/9router-go"
+REPO="rickyrsyah/9router-go"
 BIN_PATH="/opt/9router-go/9router-go"
 SERVICE="9router-go"
 ASSET="9router-go-linux-amd64"

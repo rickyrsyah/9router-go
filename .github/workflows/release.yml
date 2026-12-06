@@ -58,7 +58,42 @@ jobs:
         env:
           ADCODE_GOOGLE_CLIENT_ID: ${{ secrets.ADCODE_GOOGLE_CLIENT_ID }}
           ADCODE_GOOGLE_CLIENT_SECRET: ${{ secrets.ADCODE_GOOGLE_CLIENT_SECRET }}
+          # Explicit rather than inherited: the Makefile forces it too, but a
+          # release must not silently depend on that staying true. Without it the
+          # arm64 and darwin targets link runtime/cgo and fail.
+          CGO_ENABLED: "0"
         run: make cross VERSION=${{ steps.ver.outputs.version }}
+
+      - name: Verify the built assets
+        # Catches a platform that produced nothing, an empty file, or a binary
+        # linked against the runner's glibc, all before anything is published.
+        # A published asset is what `--update` installs, so this is the last
+        # point where a bad build is still cheap.
+        run: |
+          set -eu
+          for asset in \
+            9router-go-linux-amd64 \
+            9router-go-linux-arm64 \
+            9router-go-darwin-amd64 \
+            9router-go-darwin-arm64 \
+            9router-go-windows-amd64.exe
+          do
+            test -s "$asset" || { echo "missing release asset: $asset" >&2; exit 1; }
+          done
+          if file 9router-go-linux-amd64 | grep -q 'dynamically linked'; then
+            echo "linux-amd64 is dynamically linked; release binaries must be static" >&2
+            exit 1
+          fi
+          # Only the runner's own platform can be executed here; that one run
+          # proves the ldflags and the version subcommand still work. The output
+          # must name the tag, otherwise the binary would advertise a stale
+          # version and the dashboard update check could never settle.
+          # UPDATE_URL is deliberately unreachable so the check is hermetic: what
+          # is being verified is the embedded version, not GitHub's uptime.
+          OUT=$(UPDATE_URL=http://127.0.0.1:1/version.json ./9router-go-linux-amd64 version 2>&1 || true)
+          printf '%s\n' "$OUT"
+          printf '%s\n' "$OUT" | grep -q "${{ steps.ver.outputs.version }}" \
+            || { echo "binary does not report version ${{ steps.ver.outputs.version }}" >&2; exit 1; }
 
       - name: Generate changelog
         id: changelog
@@ -118,6 +153,10 @@ jobs:
             case "$f" in *.sha256) continue ;; esac
             sha256sum "$f" > "$f.sha256"
           done
+          # Verify the sidecars against the files they describe before uploading:
+          # a checksum that does not match is worse than none, because the
+          # updater would refuse a good binary instead of skipping the check.
+          sha256sum -c ./*.sha256
           ls -lh 9router-go-*
 
       - name: Upload binaries to release
@@ -217,11 +256,16 @@ jobs:
           import json, os, re
 
           version = os.environ["VERSION"]
+          repo = os.environ["REPO"]
           notes = open("/tmp/notes.txt").read().strip()
 
           manifest = {
               "latestVersion": version,
-              "downloadUrl": "https://github.com/arewedaks/9router-go/releases/latest",
+              # Derived from the repository this workflow runs in, not hardcoded:
+              # a fork that publishes its own release must advertise its own
+              # releases page, or its dashboard would offer the ancestor's
+              # binary and the trust check would refuse every asset.
+              "downloadUrl": f"https://github.com/{repo}/releases/latest",
               "releaseNotes": notes,
           }
           with open("version.json", "w") as f:
@@ -258,3 +302,4 @@ jobs:
           git push origin "HEAD:$BRANCH"
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          REPO: ${{ github.repository }}

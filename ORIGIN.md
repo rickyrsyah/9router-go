@@ -1,4 +1,4 @@
-# 9router-go — `arewedaks/9router-go`
+# 9router-go — `rickyrsyah/9router-go`
 
 An independent Go LLM proxy gateway with a self-contained Go web dashboard, so
 the gateway runs without the Node.js dashboard process. That matters on
@@ -7,9 +7,11 @@ low-resource hosts — on an Android/Termux phone the legacy dashboard costs abo
 
 ## Origin
 
-This project descends from [`luqman-v1/9router-go`](https://github.com/luqman-v1/9router-go),
-itself a Go port of [`decolua/9router`](https://github.com/decolua/9router). Both
-are MIT licensed; see `LICENSE`.
+This repository is [`rickyrsyah/9router-go`](https://github.com/rickyrsyah/9router-go),
+which descends from [`arewedaks/9router-go`](https://github.com/arewedaks/9router-go),
+itself descended from [`luqman-v1/9router-go`](https://github.com/luqman-v1/9router-go)
+and a Go port of [`decolua/9router`](https://github.com/decolua/9router). All are
+MIT licensed; see `LICENSE`.
 
 It is **not a fork** in the operational sense. The Node.js dashboard was removed
 entirely and replaced with a Go implementation, so there is no shared upstream to
@@ -18,6 +20,15 @@ as ancestry, not as a head to track.
 
 The history is kept whole rather than squashed, so the authorship of inherited
 code stays legible in `git log`.
+
+## Update source
+
+Releases, the installer, and the self-updater all resolve to this repository.
+`internal/updater` derives its manifest URL and Releases API repo from
+`DefaultRepoSlug = "rickyrsyah/9router-go"`, and `TrustedUpdateOwners` lists only
+`rickyrsyah`. The ancestor project is deliberately not trusted: its releases use
+the same asset names, so accepting one would replace this build with upstream's
+and discard every local change in a single update.
 
 ## Branches
 

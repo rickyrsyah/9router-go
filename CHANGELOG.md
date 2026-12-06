@@ -13,6 +13,21 @@
 - **Koreksi terhadap commit upstream** (semua diverifikasi terhadap `api.freepi.ai` live, 2026-11-11): versi klien `0.7` → **`0.6.18`** (min == latest live); model seed `deepseek/deepseek-v4-flash` → **id telanjang `deepseek-v4-flash`** (free-pi tidak pernah menyajikan id ber-prefix vendor, request pertama akan `model_not_found`); fixture `client-version.json` dibuat ulang dari respons live (19 model, bukan 30); test kontrak kini menuntut seed ⊂ katalog dan `FreePiClientVersion >= min`.
 - Adaptasi ke arsitektur fork: `DashboardHandler` → `Handler`, `EnsureCoreSchema` → `EnsureSchema`, `CreateProviderConnectionFull` → `UpsertProviderConnection`, helper `proxy.NewFallbackTransport` / `shortHash` / `freePiUsageCreds` ditambahkan, `usage_free_pi.go` upstream dibuang (fork punya `quotatracker` sendiri), dan assertion Content-Type SSE di test executor dipindah ke chat layer yang memang menuliskannya.
 
+### ⚙️ CI/CD
+
+**Pipeline GitHub Actions akhirnya bisa hijau, dan platform rilis diverifikasi sebelum dipublikasikan:**
+- `go.mod` — `go 1.26.0` → `go 1.27.0`. Pohon ini mengimpor `encoding/json/v2` dan `encoding/json/jsontext`, yang ditolak pada language version 1.26 dengan 1312 error `requires go1.27 or later`. Itu penyebab tunggal step `go vet` tidak pernah bisa lulus, dan tidak ada perubahan pada `go.sum` karena tidak ada dependensi yang berubah.
+- `.github/workflows/ci.yml` — `go-version` jadi `1.27`, `GOEXPERIMENT: jsonv2` dibuang (jsonv2 sudah masuk standard library), ditambah `permissions: contents: read`, `concurrency` dengan `cancel-in-progress` supaya push lama tidak menimpa verdict push baru, `timeout-minutes: 20`, smoke test `9router-go version`, dan job `cross` yang mengompilasi kelima platform rilis plus menolak biner yang `dynamically linked`.
+- `Makefile` — target `cross` memaksa `CGO_ENABLED=0`. Sebelumnya build arm64 dan darwin gagal dengan `# runtime/cgo` dan `gcc_arm64.S:52: error: unknown use of instruction mnemonic`, karena cgo mencari cross-compiler C yang tidak ada di runner. Semua dependensi murni Go (`modernc.org/sqlite`), jadi build statis adalah yang benar.
+- `.github/workflows/release.yml` — `CGO_ENABLED=0` eksplisit pada job `binaries` (tidak menggantungkan diri pada default runner atau Makefile), langkah baru yang memverifikasi kelima asset ada dan tidak kosong, menolak biner dinamis, dan memastikan `9router-go version` menyebut nomor tag. Langkah checksum kini menjalankan `sha256sum -c` sehingga sidecar yang salah tidak pernah terunggah, karena checksum yang tidak cocok membuat updater menolak biner yang sebenarnya baik.
+- `README.md` — badge Go 1.26 → 1.27 agar tidak mengklaim versi yang tidak bisa membangun proyek.
+
+**Sumber update dipindah ke fork ini (`rickyrsyah/9router-go`):**
+- `internal/updater/updater.go` — `DefaultRepoSlug = "rickyrsyah/9router-go"` sekarang satu-satunya tempat slug ditulis; `DefaultUpdateURL` dan `DefaultGitHubRepo` diturunkan darinya supaya keduanya tidak bisa berbeda. `TrustedUpdateOwners` hanya berisi `rickyrsyah`. Owner ancestor sengaja tidak dipercaya: rilis di sana memakai nama asset yang identik, jadi satu update bisa menimpa build fork ini dengan biner upstream dan menghapus semua perubahan lokal tanpa terlihat gagal.
+- `.github/workflows/release.yml` — `downloadUrl` di `version.json` diturunkan dari `github.repository`, bukan hardcode. Sebelumnya rilis dari fork menulis halaman rilis upstream, dan resolver asset akan menolaknya sebagai sumber tak dipercaya: dashboard menampilkan update yang tidak akan pernah bisa dipasang.
+- `scripts/install.sh`, `scripts/update-9router.sh`, `version.json`, `README.md`, `ORIGIN.md` — semua menunjuk `rickyrsyah/9router-go`. Installer yang mengunduh dari satu proyek sementara dashboard update dari proyek lain adalah drift yang sama.
+- Diverifikasi live dengan manifest lokal: `downloadUrl` fork diterima (`NEW UPDATE AVAILABLE`), `downloadUrl` upstream ditolak (`update source is not a trusted repository: ... does not belong to any of [rickyrsyah]`).
+
 ### 🛠️ Fixes
 
 **Token Saver Page (RTK, Headroom, Caveman, Ponytail in one place):**
