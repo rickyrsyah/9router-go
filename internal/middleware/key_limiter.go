@@ -1,16 +1,18 @@
 package middleware
 
 import (
+	"context"
 	"sync"
 	"time"
 )
 
 // keyBucket tracks per-key request timestamps for sliding-window RPM and
-// UTC-day RPD enforcement.
+// UTC-day RPD/token enforcement.
 type keyBucket struct {
 	minuteHits []time.Time
 	dayKey     string
 	dayCount   int
+	dayTokens  int
 }
 
 // KeyRateLimiter enforces optional per-key RPM (requests per minute) and
@@ -27,11 +29,12 @@ func NewKeyRateLimiter() *KeyRateLimiter {
 	}
 }
 
-// Allow checks whether keyID may issue another request at now under maxRpm and
-// maxRpd (<= 0 disables the respective limit). When rejected, it returns
-// allowed=false, a human-readable reason, and a Retry-After duration in seconds.
-func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd int, now time.Time) (allowed bool, reason string, retryAfterSec int) {
-	if maxRpm <= 0 && maxRpd <= 0 {
+// Allow checks whether keyID may issue another request at now under maxRpm,
+// maxRpd and maxTokensPerDay (<= 0 disables the respective limit). When
+// rejected, it returns allowed=false, a human-readable reason, and a
+// Retry-After duration in seconds.
+func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int, now time.Time) (allowed bool, reason string, retryAfterSec int) {
+	if maxRpm <= 0 && maxRpd <= 0 && maxTokensPerDay <= 0 {
 		return true, "", 0
 	}
 
@@ -62,6 +65,7 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd int, now time.Time) 
 	if b.dayKey != today {
 		b.dayKey = today
 		b.dayCount = 0
+		b.dayTokens = 0
 	}
 
 	if maxRpm > 0 && len(b.minuteHits) >= maxRpm {
@@ -85,6 +89,15 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd int, now time.Time) 
 		return false, "API key daily request limit exceeded.", wait
 	}
 
+	if maxTokensPerDay > 0 && b.dayTokens >= maxTokensPerDay {
+		nextDay := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day()+1, 0, 0, 0, 0, time.UTC)
+		wait := int(nextDay.Sub(now.UTC()).Seconds())
+		if wait < 1 {
+			wait = 1
+		}
+		return false, "API key daily token limit exceeded.", wait
+	}
+
 	if maxRpm > 0 {
 		b.minuteHits = append(b.minuteHits, now)
 	}
@@ -92,4 +105,54 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd int, now time.Time) 
 		b.dayCount++
 	}
 	return true, "", 0
+}
+
+// ChargeTokens records completed token usage for keyID. A nil or non-positive
+// count is ignored. The counter shares the UTC-day rollover with RPD.
+func (l *KeyRateLimiter) ChargeTokens(keyID string, tokens int, now time.Time) {
+	if keyID == "" || tokens <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[keyID]
+	if !ok {
+		b = &keyBucket{}
+		l.buckets[keyID] = b
+	}
+	today := now.UTC().Format("2006-01-02")
+	if b.dayKey != today {
+		b.dayKey = today
+		b.dayCount = 0
+		b.dayTokens = 0
+	}
+	b.dayTokens += tokens
+}
+
+type tokenChargeSinkKey struct{}
+
+type tokenChargeSink struct {
+	limiter *KeyRateLimiter
+	keyID   string
+}
+
+// WithTokenChargeSink attaches the limiter and key ID that downstream handlers
+// charge once the request's usage is known.
+func (l *KeyRateLimiter) WithTokenChargeSink(ctx context.Context, keyID string) context.Context {
+	if l == nil || keyID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, tokenChargeSinkKey{}, &tokenChargeSink{limiter: l, keyID: keyID})
+}
+
+// ChargeTokens charges the request context's sink, if one is attached.
+func ChargeTokens(ctx context.Context, tokens int) {
+	if ctx == nil || tokens <= 0 {
+		return
+	}
+	sink, ok := ctx.Value(tokenChargeSinkKey{}).(*tokenChargeSink)
+	if !ok || sink == nil || sink.limiter == nil {
+		return
+	}
+	sink.limiter.ChargeTokens(sink.keyID, tokens, time.Now())
 }

@@ -264,6 +264,20 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(content)
 }
 
+// ServeServiceWorker answers the browser's /sw.js probe. The dashboard does
+// not register a service worker, but a stale PWA registration from an older
+// deployment keeps requesting this path, which showed up as a repeated 404 in
+// the Console Log tab. Returning a real JavaScript file lets that registration
+// install, activate, and unregister itself.
+func (h *Handler) ServeServiceWorker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(`/* 9Router dashboard does not use a service worker. */
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.registration.unregister()));
+`))
+}
+
 // ServeProviderLogo serves an embedded provider brand image from
 // ui/providers/{id}.{webp,png}. It is a plain static asset: the same bytes go to
 // every caller, so there is nothing to authorise beyond the request itself.
@@ -1952,6 +1966,7 @@ func (h *Handler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt        *string  `json:"expiresAt"`
 		MaxRpm           *int     `json:"maxRpm"`
 		MaxRpd           *int     `json:"maxRpd"`
+		MaxTokensPerDay  *int     `json:"maxTokensPerDay"`
 	}
 	_ = json.Unmarshal(body, &req)
 
@@ -1972,7 +1987,11 @@ func (h *Handler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "maxRpd must be >= 0")
 		return
 	}
-	var maxRpm, maxRpd *int
+	if req.MaxTokensPerDay != nil && *req.MaxTokensPerDay < 0 {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "maxTokensPerDay must be >= 0")
+		return
+	}
+	var maxRpm, maxRpd, maxTokensPerDay *int
 	if req.MaxRpm != nil && *req.MaxRpm > 0 {
 		v := *req.MaxRpm
 		maxRpm = &v
@@ -1980,6 +1999,10 @@ func (h *Handler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 	if req.MaxRpd != nil && *req.MaxRpd > 0 {
 		v := *req.MaxRpd
 		maxRpd = &v
+	}
+	if req.MaxTokensPerDay != nil && *req.MaxTokensPerDay > 0 {
+		v := *req.MaxTokensPerDay
+		maxTokensPerDay = &v
 	}
 
 	// Generate standard sk-... key
@@ -2009,14 +2032,15 @@ func (h *Handler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 		apiKey.AllowedModels = req.AllowedModels
 	}
 
-	if expiresAt != nil || maxRpm != nil || maxRpd != nil {
-		if err := h.repo.UpdateApiKeyLimits(id, expiresAt, maxRpm, maxRpd); err != nil {
+	if expiresAt != nil || maxRpm != nil || maxRpd != nil || maxTokensPerDay != nil {
+		if err := h.repo.UpdateApiKeyLimits(id, expiresAt, maxRpm, maxRpd, maxTokensPerDay); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		apiKey.ExpiresAt = expiresAt
 		apiKey.MaxRpm = maxRpm
 		apiKey.MaxRpd = maxRpd
+		apiKey.MaxTokensPerDay = maxTokensPerDay
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, apiKey)
@@ -2085,7 +2109,7 @@ func (h *Handler) HandleUpdateKeyACL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	aclFields := []string{"allowedProviders", "allowedCombos", "allowedKinds", "allowedModels", "expiresAt", "maxRpm", "maxRpd"}
+	aclFields := []string{"allowedProviders", "allowedCombos", "allowedKinds", "allowedModels", "expiresAt", "maxRpm", "maxRpd", "maxTokensPerDay"}
 	hasAny := false
 	for _, f := range aclFields {
 		if _, ok := raw[f]; ok {
@@ -2153,6 +2177,7 @@ func (h *Handler) HandleUpdateKeyACL(w http.ResponseWriter, r *http.Request) {
 	expiresAt := key.ExpiresAt
 	maxRpm := key.MaxRpm
 	maxRpd := key.MaxRpd
+	maxTokensPerDay := key.MaxTokensPerDay
 
 	if v, ok, err := parseACL("allowedProviders"); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
@@ -2210,13 +2235,20 @@ func (h *Handler) HandleUpdateKeyACL(w http.ResponseWriter, r *http.Request) {
 		limitsTouched = true
 		maxRpd = v
 	}
+	if v, ok, err := parseOptInt("maxTokensPerDay"); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	} else if ok {
+		limitsTouched = true
+		maxTokensPerDay = v
+	}
 
 	if err := h.repo.UpdateApiKeyACL(id, providers, combos, kinds, allowedModels); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if limitsTouched {
-		if err := h.repo.UpdateApiKeyLimits(id, expiresAt, maxRpm, maxRpd); err != nil {
+		if err := h.repo.UpdateApiKeyLimits(id, expiresAt, maxRpm, maxRpd, maxTokensPerDay); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -2231,6 +2263,7 @@ func (h *Handler) HandleUpdateKeyACL(w http.ResponseWriter, r *http.Request) {
 		"expiresAt":        expiresAt,
 		"maxRpm":           maxRpm,
 		"maxRpd":           maxRpd,
+		"maxTokensPerDay":  maxTokensPerDay,
 	})
 }
 

@@ -83,14 +83,17 @@ func RequireApiKeyWithSession(repo *db.Repo, verifySession func(token string) bo
 				return
 			}
 
-			var maxRpm, maxRpd int
+			var maxRpm, maxRpd, maxTokensPerDay int
 			if apiKeyObj.MaxRpm != nil {
 				maxRpm = *apiKeyObj.MaxRpm
 			}
 			if apiKeyObj.MaxRpd != nil {
 				maxRpd = *apiKeyObj.MaxRpd
 			}
-			if ok, reason, retrySec := limiter.Allow(apiKeyObj.ID, maxRpm, maxRpd, now); !ok {
+			if apiKeyObj.MaxTokensPerDay != nil {
+				maxTokensPerDay = *apiKeyObj.MaxTokensPerDay
+			}
+			if ok, reason, retrySec := limiter.Allow(apiKeyObj.ID, maxRpm, maxRpd, maxTokensPerDay, now); !ok {
 				if retrySec > 0 {
 					w.Header().Set("Retry-After", strconv.Itoa(retrySec))
 				}
@@ -100,6 +103,7 @@ func RequireApiKeyWithSession(repo *db.Repo, verifySession func(token string) bo
 
 			// Inject API Key info into the request context for downstream handlers/logging
 			ctx := context.WithValue(r.Context(), ApiKeyContextKey, apiKeyObj)
+			ctx = limiter.WithTokenChargeSink(ctx, apiKeyObj.ID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

@@ -48,12 +48,12 @@ func (r *Repo) GetApiKeyByKey(key string) (*models.APIKey, error) {
 	var apiKey models.APIKey
 	var allowedProviders, allowedCombos, allowedKinds, allowedModels sql.NullString
 	var expiresAt sql.NullString
-	var maxRpm, maxRpd sql.NullInt64
+	var maxRpm, maxRpd, maxTokensPerDay sql.NullInt64
 	err := r.db.QueryRow(
-		"SELECT id, key, name, machineId, isActive, createdAt, allowedProviders, allowedCombos, allowedKinds, allowedModels, expiresAt, maxRpm, maxRpd FROM apiKeys WHERE key = ? LIMIT 1",
+		"SELECT id, key, name, machineId, isActive, createdAt, allowedProviders, allowedCombos, allowedKinds, allowedModels, expiresAt, maxRpm, maxRpd, maxTokensPerDay FROM apiKeys WHERE key = ? LIMIT 1",
 		key,
 	).Scan(&apiKey.ID, &apiKey.Key, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.CreatedAt,
-		&allowedProviders, &allowedCombos, &allowedKinds, &allowedModels, &expiresAt, &maxRpm, &maxRpd)
+		&allowedProviders, &allowedCombos, &allowedKinds, &allowedModels, &expiresAt, &maxRpm, &maxRpd, &maxTokensPerDay)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -76,6 +76,10 @@ func (r *Repo) GetApiKeyByKey(key string) (*models.APIKey, error) {
 	if maxRpd.Valid && maxRpd.Int64 > 0 {
 		v := int(maxRpd.Int64)
 		apiKey.MaxRpd = &v
+	}
+	if maxTokensPerDay.Valid && maxTokensPerDay.Int64 > 0 {
+		v := int(maxTokensPerDay.Int64)
+		apiKey.MaxTokensPerDay = &v
 	}
 	return &apiKey, nil
 }

@@ -122,6 +122,8 @@ PUT    /api/dashboard/jailbreak/models     # arm/disarm a model
 **Routing & reliability**
 
 - **Combo strategies**: fallback/priority, round-robin, sticky, random, strict-random, least-used, p2c, lkgp, context-optimized, capacity, fusion (multi-panel + judge)
+- **Guarded model testing**: Test All Models runs one batch, stops after the first success, returns 200 on success, 429 when every failure is transient, and 502 when a model is permanently rejected
+- **Per-key budgets**: RPM, requests per day, and completed tokens per day, enforced before the next request with `Retry-After`
 - **Auto-capability-switch**: floats vision/pdf/audio-capable models to front based on request content
 - **Turn & Tool-Calling Stickiness**: locks multi-turn tool calling to the same provider/model to preserve thought signatures
 - **Error classification**: text-based error rules + exponential backoff matching Next.js

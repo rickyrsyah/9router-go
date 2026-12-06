@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -16,8 +18,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/handlers/chat"
+	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/providers"
 )
 
@@ -52,6 +54,9 @@ type modelTestResult struct {
 	Error     string `json:"error,omitempty"`
 	Note      string `json:"note,omitempty"`
 	Status    int    `json:"status,omitempty"`
+	// RetryAfterSec carries the upstream or middleware Retry-After value so a
+	// guarded batch can return it without re-reading every result.
+	RetryAfterSec int `json:"retryAfterSec,omitempty"`
 	// TimedOut distinguishes "the provider did not answer in time" from "the
 	// provider answered with a failure". Auto-disable must only act on the
 	// second: a slow-but-healthy model is still a usable model, and deleting it
@@ -64,21 +69,31 @@ type modelTestResult struct {
 // activeApiKey returns any active API key so the dashboard can call the
 // proxy's own protected endpoints. Mirrors upstream getInternalHeaders().
 func (h *Handler) activeApiKey() string {
+	key, _ := h.activeProbeKey()
+	return key
+}
+
+// activeProbeKey returns the key and RPM limit used by probe self-calls. Both
+// values come from the same key so pacing cannot diverge from authentication.
+func (h *Handler) activeProbeKey() (string, int) {
 	keys, err := h.repo.GetAllApiKeys()
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	for _, k := range keys {
 		if k.IsActive == 1 && k.Key != "" {
-			return k.Key
+			if k.MaxRpm != nil && *k.MaxRpm > 0 {
+				return k.Key, *k.MaxRpm
+			}
+			return k.Key, 0
 		}
 	}
 	// Fall back to the first key even if marked inactive — a local self-call
 	// should not be blocked by a UI flag.
 	if len(keys) > 0 {
-		return keys[0].Key
+		return keys[0].Key, 0
 	}
-	return ""
+	return "", 0
 }
 
 // selfBaseURL builds the loopback base URL for internal calls.
@@ -184,9 +199,10 @@ func (h *Handler) doJSONTest(ctx context.Context, client *http.Client, url strin
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		detail := extractErrorMessage(parsed, raw)
 		return modelTestResult{
-			OK:     false,
-			Status: resp.StatusCode,
-			Error:  fmt.Sprintf("HTTP %d: %s", resp.StatusCode, truncate(detail, 240)),
+			OK:            false,
+			Status:        resp.StatusCode,
+			RetryAfterSec: parseRetryAfterSeconds(resp.Header.Get("Retry-After")),
+			Error:         fmt.Sprintf("HTTP %d: %s", resp.StatusCode, truncate(detail, 240)),
 		}, nil
 	}
 
@@ -314,6 +330,9 @@ func (h *Handler) HandleTestProviderModels(w http.ResponseWriter, r *http.Reques
 		AutoDisableFailed bool     `json:"autoDisableFailed"`
 		AutoDisableMode   string   `json:"autoDisableMode"`
 		Models            []string `json:"models"`
+		SuccessQuorum     int      `json:"successQuorum"`
+		DelayMs           *int     `json:"delayMs"`
+		MaxConcurrency    int      `json:"maxConcurrency"`
 	}
 	_ = json.Unmarshal(body, &req)
 
@@ -347,64 +366,302 @@ func (h *Handler) HandleTestProviderModels(w http.ResponseWriter, r *http.Reques
 
 	ctx, cancel := context.WithTimeout(r.Context(), modelTestTimeout()*time.Duration(len(models)+1))
 	defer cancel()
+	runCtx, abort := context.WithCancel(ctx)
+	defer abort()
 
-	results := make([]modelTestResult, 0, len(models))
+	schedule := batchTestSchedule{interval: modelTestBatchInterval(req.DelayMs, h.activeKeyMaxRPM())}
+	results := make([]modelTestResult, len(models))
+	var state batchTestState
+	var removedMu sync.Mutex
 
-	// Warm-up: run the first model alone so any OAuth refresh completes before
-	// the parallel burst starts.
-	first := models[0]
-	firstStart := time.Now()
-	firstRes := h.pingModel(ctx, first, "llm")
-	results = append(results, modelTestResultFor(first, firstRes, time.Since(firstStart).Milliseconds()))
-	h.maybeAutoDisable(first, firstRes, req.AutoDisableFailed, req.AutoDisableMode)
+	runOne := func(index int) {
+		if runCtx.Err() != nil {
+			return
+		}
+		if err := schedule.Wait(runCtx); err != nil {
+			return
+		}
+		started := time.Now()
+		res := h.pingModel(runCtx, models[index], "llm")
+		res = modelTestResultFor(models[index], res, time.Since(started).Milliseconds())
+		// A canceled probe did not finish, so it is skipped, not tested: it must
+		// not count as a failure and must never reach auto-disable.
+		if runCtx.Err() != nil {
+			return
+		}
+		results[index] = res
+		state.tested.Add(1)
 
-	if rest := models[1:]; len(rest) > 0 {
+		if res.OK {
+			state.passed.Add(1)
+			if req.SuccessQuorum > 0 && int(state.passed.Load()) >= req.SuccessQuorum {
+				abort()
+			}
+			return
+		}
+		if res.Status == http.StatusTooManyRequests {
+			state.setAbort("rate_limited", res.RetryAfterSec)
+			abort()
+			return
+		}
+
+		removedMu.Lock()
+		if h.maybeAutoDisable(models[index], res, req.AutoDisableFailed, req.AutoDisableMode) {
+			state.addRemoved(models[index])
+		}
+		removedMu.Unlock()
+	}
+
+	// Warm the first probe alone so an OAuth refresh completes before any
+	// parallel burst, matching the old behaviour and avoiding a token race.
+	runOne(0)
+
+	if rest := len(models) - 1; rest > 0 && runCtx.Err() == nil {
+		workers := 1
 		if req.Parallel {
-			var mu sync.Mutex
-			var wg sync.WaitGroup
-			restRes := make([]modelTestResult, len(rest))
-			for i, m := range rest {
-				wg.Add(1)
-				go func(idx int, model string) {
-					defer wg.Done()
-					started := time.Now()
-					res := h.pingModel(ctx, model, "llm")
-					restRes[idx] = modelTestResultFor(model, res, time.Since(started).Milliseconds())
-					mu.Lock()
-					h.maybeAutoDisable(model, res, req.AutoDisableFailed, req.AutoDisableMode)
-					mu.Unlock()
-				}(i, m)
+			workers = req.MaxConcurrency
+			if workers <= 0 {
+				workers = 3
 			}
-			wg.Wait()
-			results = append(results, restRes...)
+			if workers > 6 {
+				workers = 6
+			}
+		}
+		if workers > rest {
+			workers = rest
+		}
+		if workers <= 1 {
+			for i := 1; i < len(models); i++ {
+				runOne(i)
+				if runCtx.Err() != nil {
+					break
+				}
+			}
 		} else {
-			for _, m := range rest {
-				started := time.Now()
-				res := h.pingModel(ctx, m, "llm")
-				results = append(results, modelTestResultFor(m, res, time.Since(started).Milliseconds()))
-				h.maybeAutoDisable(m, res, req.AutoDisableFailed, req.AutoDisableMode)
+			jobs := make(chan int)
+			var wg sync.WaitGroup
+			for w := 0; w < workers; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for i := range jobs {
+						runOne(i)
+					}
+				}()
 			}
+			for i := 1; i < len(models); i++ {
+				if runCtx.Err() != nil {
+					break
+				}
+				jobs <- i
+			}
+			close(jobs)
+			wg.Wait()
 		}
 	}
 
+	ran := make([]modelTestResult, 0, int(state.tested.Load()))
+	for _, res := range results {
+		if res.ModelID != "" {
+			ran = append(ran, res)
+		}
+	}
+	passed := int(state.passed.Load())
+	tested := int(state.tested.Load())
+	aborted, retrySec := state.abortInfo()
+	removed := state.removedModels()
+	status := batchTestHTTPStatus(ran, aborted)
+	if status == http.StatusTooManyRequests {
+		if retrySec <= 0 {
+			retrySec = 60
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+	}
+
+	handlerutil.WriteJSON(w, status, map[string]any{
+		"provider":   canonical,
+		"connection": raw,
+		"results":    ran,
+		"summary": map[string]any{
+			"total":           len(models),
+			"tested":          tested,
+			"passed":          passed,
+			"failed":          tested - passed,
+			"skipped":         len(models) - tested,
+			"stoppedEarly":    passed > 0 && tested < len(models),
+			"abortedReason":   aborted,
+			"removedModelIds": removed,
+		},
+		"testedAt": time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+// batchTestState carries the shared outcome of a guarded batch run.
+type batchTestState struct {
+	mu       sync.Mutex
+	passed   atomic.Int64
+	tested   atomic.Int64
+	abort    string
+	retrySec int
+	removed  []string
+}
+
+func (s *batchTestState) setAbort(reason string, retryAfterSec int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.abort == "" {
+		s.abort = reason
+	}
+	if retryAfterSec > 0 && (s.retrySec == 0 || retryAfterSec < s.retrySec) {
+		s.retrySec = retryAfterSec
+	}
+}
+
+func (s *batchTestState) addRemoved(model string) {
+	s.mu.Lock()
+	s.removed = append(s.removed, model)
+	s.mu.Unlock()
+}
+
+func (s *batchTestState) abortInfo() (string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.abort, s.retrySec
+}
+
+func (s *batchTestState) removedModels() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.removed) == 0 {
+		return nil
+	}
+	out := make([]string, len(s.removed))
+	copy(out, s.removed)
+	return out
+}
+
+// batchTestSchedule spaces probe starts. A non-positive interval disables pacing.
+type batchTestSchedule struct {
+	mu       sync.Mutex
+	next     time.Time
+	interval time.Duration
+}
+
+func (s *batchTestSchedule) Wait(ctx context.Context) error {
+	if s.interval <= 0 {
+		return nil
+	}
+	s.mu.Lock()
+	now := time.Now()
+	start := now
+	if s.next.After(now) {
+		start = s.next
+	}
+	s.next = start.Add(s.interval)
+	s.mu.Unlock()
+
+	wait := time.Until(start)
+	if wait <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// modelTestDefaultDelay mirrors MODEL_TEST_DELAY_MS, default 500ms. Tests can
+// set it to zero.
+func modelTestDefaultDelay() time.Duration {
+	if v := os.Getenv("MODEL_TEST_DELAY_MS"); v != "" {
+		if n, err := time.ParseDuration(v + "ms"); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return 500 * time.Millisecond
+}
+
+func modelTestBatchInterval(delayMs *int, maxRpm int) time.Duration {
+	interval := modelTestDefaultDelay()
+	if delayMs != nil {
+		ms := *delayMs
+		if ms < 0 {
+			ms = 0
+		}
+		if ms > 60_000 {
+			ms = 60_000
+		}
+		interval = time.Duration(ms) * time.Millisecond
+	}
+	if maxRpm > 0 {
+		rpmInterval := time.Minute / time.Duration(maxRpm)
+		if rpmInterval > interval {
+			interval = rpmInterval
+		}
+	}
+	return interval
+}
+
+// activeKeyMaxRPM returns the RPM limit of the internal key used by probe
+// self-calls, so the batch can pace below it instead of tripping it.
+func (h *Handler) activeKeyMaxRPM() int {
+	_, maxRpm := h.activeProbeKey()
+	return maxRpm
+}
+
+func isTransientModelFailure(res modelTestResult) bool {
+	if res.OK {
+		return false
+	}
+	return res.TimedOut || res.Status == 0 || res.Status == http.StatusTooManyRequests || res.Status >= 500
+}
+
+func parseRetryAfterSeconds(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+		return n
+	}
+	if t, err := http.ParseTime(raw); err == nil {
+		secs := int(time.Until(t).Seconds())
+		if secs > 0 {
+			return secs
+		}
+	}
+	return 0
+}
+
+func batchTestHTTPStatus(results []modelTestResult, abortedReason string) int {
+	if abortedReason != "" {
+		return http.StatusTooManyRequests
+	}
 	passed := 0
 	for _, res := range results {
 		if res.OK {
 			passed++
 		}
 	}
-
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"provider":   canonical,
-		"connection": raw,
-		"results":    results,
-		"summary": map[string]int{
-			"total":  len(results),
-			"passed": passed,
-			"failed": len(results) - passed,
-		},
-		"testedAt": time.Now().UTC().Format(time.RFC3339),
-	})
+	if passed > 0 {
+		return http.StatusOK
+	}
+	if len(results) == 0 {
+		return http.StatusBadGateway
+	}
+	for _, res := range results {
+		if !isTransientModelFailure(res) {
+			// Non-transient includes a 200 response whose body carries a
+			// provider error: the provider evaluated the request, so 502 is the
+			// useful answer even though the status is not a 4xx.
+			return http.StatusBadGateway
+		}
+	}
+	return http.StatusTooManyRequests
 }
 
 // isPermanentModelFailure reports whether an HTTP status is evidence that this
@@ -439,9 +696,9 @@ func isPermanentModelFailure(status int) bool {
 // maybeAutoDisable removes a model from the provider cache when it failed and
 // the caller asked for auto-disable. Supports "safe" mode (skip 429/timeouts)
 // and "full" mode (remove every failing model without ping).
-func (h *Handler) maybeAutoDisable(fullModel string, res modelTestResult, autoDisable bool, modes ...string) {
+func (h *Handler) maybeAutoDisable(fullModel string, res modelTestResult, autoDisable bool, modes ...string) bool {
 	if res.OK || !autoDisable {
-		return
+		return false
 	}
 	mode := "safe"
 	if len(modes) > 0 && modes[0] != "" {
@@ -452,16 +709,16 @@ func (h *Handler) maybeAutoDisable(fullModel string, res modelTestResult, autoDi
 	// Only a permanent rejection (400, 401, 403, 404, etc.) triggers auto-disable.
 	if mode != "full" {
 		if res.TimedOut {
-			return
+			return false
 		}
 		if !isPermanentModelFailure(res.Status) {
-			return
+			return false
 		}
 	}
 	// fullModel looks like "<alias>/<modelID>".
 	alias, modelID, found := strings.Cut(fullModel, "/")
 	if !found || modelID == "" {
-		return
+		return false
 	}
 	canonical := providers.ResolveAlias(alias)
 	keys := append([]string{alias, canonical}, providers.AliasesFor(canonical)...)
@@ -484,6 +741,7 @@ func (h *Handler) maybeAutoDisable(fullModel string, res modelTestResult, autoDi
 	// HandleRemoveModel records the same marker for the button path; without it
 	// here, auto-disable appeared to do nothing.
 	_ = h.repo.HideModel(keys, modelID)
+	return true
 }
 
 // modelTestResultFor rebuilds a result echoing the exact model string that was

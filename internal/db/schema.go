@@ -56,6 +56,7 @@ var extraColumns = []string{
 	`ALTER TABLE apiKeys ADD COLUMN expiresAt TEXT`,
 	`ALTER TABLE apiKeys ADD COLUMN maxRpm INTEGER`,
 	`ALTER TABLE apiKeys ADD COLUMN maxRpd INTEGER`,
+	`ALTER TABLE apiKeys ADD COLUMN maxTokensPerDay INTEGER`,
 }
 
 // SchemaStatements returns the canonical CREATE TABLE statements. It is exported
@@ -76,7 +77,8 @@ func SchemaStatements() []string {
 			allowedModels TEXT,
 			expiresAt TEXT,
 			maxRpm INTEGER,
-			maxRpd INTEGER
+			maxRpd INTEGER,
+			maxTokensPerDay INTEGER
 		)`,
 		`CREATE TABLE IF NOT EXISTS providerConnections (
 			id TEXT PRIMARY KEY,
