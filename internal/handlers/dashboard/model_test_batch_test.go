@@ -143,6 +143,46 @@ func TestBatchAbortsOn429AndPropagatesRetryAfter(t *testing.T) {
 	}
 }
 
+func TestParallelQuorumDoesNotAutoDisableAbortedProbes(t *testing.T) {
+	_, _, r := setupTestDashboard(t)
+	slowStarted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		raw, _ := io.ReadAll(req.Body)
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		switch {
+		case strings.HasSuffix(body.Model, "/slow"):
+			// Hold this probe open until the batch aborts it.
+			slowStarted <- struct{}{}
+			<-req.Context().Done()
+		case strings.HasSuffix(body.Model, "/fast"):
+			<-slowStarted
+			okProbe(w, body.Model)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":{"message":"transient"}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("PORT", strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port))
+
+	w, payload := postBatch(t, r, `{"models":["x/fail","x/fast","x/slow"],"parallel":true,"successQuorum":1,"delayMs":0,"maxConcurrency":2,"autoDisableFailed":true,"autoDisableMode":"full"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if payload.Summary.Tested != 2 || payload.Summary.Passed != 1 || payload.Summary.Skipped != 1 {
+		t.Fatalf("summary = %+v, want tested=2 passed=1 skipped=1", payload.Summary)
+	}
+	if payload.Summary.Failed != 1 {
+		t.Fatalf("failed = %d, want only the warm-up failure", payload.Summary.Failed)
+	}
+	if len(payload.Summary.Removed) != 1 || payload.Summary.Removed[0] != "x/fail" {
+		t.Fatalf("auto-disable removed %v, want only the warm-up failure x/fail", payload.Summary.Removed)
+	}
+}
+
 func TestModelTestBatchIntervalHonoursRPM(t *testing.T) {
 	zero := 0
 	if got := modelTestBatchInterval(&zero, 60); got < time.Second {

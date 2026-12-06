@@ -69,21 +69,31 @@ type modelTestResult struct {
 // activeApiKey returns any active API key so the dashboard can call the
 // proxy's own protected endpoints. Mirrors upstream getInternalHeaders().
 func (h *Handler) activeApiKey() string {
+	key, _ := h.activeProbeKey()
+	return key
+}
+
+// activeProbeKey returns the key and RPM limit used by probe self-calls. Both
+// values come from the same key so pacing cannot diverge from authentication.
+func (h *Handler) activeProbeKey() (string, int) {
 	keys, err := h.repo.GetAllApiKeys()
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	for _, k := range keys {
 		if k.IsActive == 1 && k.Key != "" {
-			return k.Key
+			if k.MaxRpm != nil && *k.MaxRpm > 0 {
+				return k.Key, *k.MaxRpm
+			}
+			return k.Key, 0
 		}
 	}
 	// Fall back to the first key even if marked inactive — a local self-call
 	// should not be blocked by a UI flag.
 	if len(keys) > 0 {
-		return keys[0].Key
+		return keys[0].Key, 0
 	}
-	return ""
+	return "", 0
 }
 
 // selfBaseURL builds the loopback base URL for internal calls.
@@ -374,6 +384,11 @@ func (h *Handler) HandleTestProviderModels(w http.ResponseWriter, r *http.Reques
 		started := time.Now()
 		res := h.pingModel(runCtx, models[index], "llm")
 		res = modelTestResultFor(models[index], res, time.Since(started).Milliseconds())
+		// A canceled probe did not finish, so it is skipped, not tested: it must
+		// not count as a failure and must never reach auto-disable.
+		if runCtx.Err() != nil {
+			return
+		}
 		results[index] = res
 		state.tested.Add(1)
 
@@ -594,19 +609,8 @@ func modelTestBatchInterval(delayMs *int, maxRpm int) time.Duration {
 // activeKeyMaxRPM returns the RPM limit of the internal key used by probe
 // self-calls, so the batch can pace below it instead of tripping it.
 func (h *Handler) activeKeyMaxRPM() int {
-	keys, err := h.repo.GetAllApiKeys()
-	if err != nil {
-		return 0
-	}
-	for _, k := range keys {
-		if k.IsActive == 1 && k.Key != "" {
-			if k.MaxRpm != nil && *k.MaxRpm > 0 {
-				return *k.MaxRpm
-			}
-			return 0
-		}
-	}
-	return 0
+	_, maxRpm := h.activeProbeKey()
+	return maxRpm
 }
 
 func isTransientModelFailure(res modelTestResult) bool {
@@ -651,6 +655,9 @@ func batchTestHTTPStatus(results []modelTestResult, abortedReason string) int {
 	}
 	for _, res := range results {
 		if !isTransientModelFailure(res) {
+			// Non-transient includes a 200 response whose body carries a
+			// provider error: the provider evaluated the request, so 502 is the
+			// useful answer even though the status is not a 4xx.
 			return http.StatusBadGateway
 		}
 	}
