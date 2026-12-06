@@ -6,34 +6,89 @@ on:
   pull_request:
     branches: [main]
 
+# A push supersedes the run for the same ref: without this, two quick pushes
+# race and the older one can finish last and report a stale verdict.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A hung test would otherwise burn the 6h job limit.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          # Go 1.27 is not released, so the toolchain silently resolved to
-          # 1.26 while the code compiles against the encoding/json/v2 API —
-          # every vet run failed with "requires go1.27 or later".
-          go-version: "1.26"
+          # The module declares go 1.27 because the tree imports
+          # encoding/json/v2; a 1.26 toolchain rejects those files outright.
+          # Encoding/json/v2 is in the standard library from 1.27, so the
+          # GOEXPERIMENT=jsonv2 knob that used to be needed here is gone.
+          go-version: "1.27"
           cache: true
 
-      # The project builds with the v2 JSON experiment enabled; without it the
-      # encoding/json/v2 import is rejected outright.
       - name: Vet
-        env:
-          GOEXPERIMENT: jsonv2
         run: go vet ./...
 
+      # The live upstream tests open ~/.9router/db/data.sqlite and skip when it
+      # is absent, which is always the case on a runner. They are not mocked
+      # here: a real provider call in CI would need credentials and would fail
+      # on a 401 rather than on a regression.
       - name: Test
-        env:
-          GOEXPERIMENT: jsonv2
         run: go test ./...
 
       - name: Build
-        env:
-          GOEXPERIMENT: jsonv2
         run: go build -ldflags="-s -w" -o /tmp/9router-go ./cmd/9router-go/
+
+      # `version` proves the ldflags still land: it fails if the binary cannot
+      # start, which catches a CGO or init regression that a bare build misses.
+      # UPDATE_URL points at a closed port on purpose: the command otherwise polls
+      # the real release manifest, which would make CI depend on GitHub's API
+      # availability and rate limit for a check that is already covered by tests.
+      - name: Smoke test binary
+        env:
+          UPDATE_URL: http://127.0.0.1:1/version.json
+        run: /tmp/9router-go version
+
+  cross:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache: true
+
+      # Same target the release workflow builds from, so a platform that cannot
+      # compile fails here on the pull request instead of after a tag is cut.
+      - name: Cross-compile every release platform
+        run: make cross VERSION=0.0.0-ci
+
+      - name: Verify every asset exists
+        run: |
+          set -eu
+          for asset in \
+            9router-go-linux-amd64 \
+            9router-go-linux-arm64 \
+            9router-go-darwin-amd64 \
+            9router-go-darwin-arm64 \
+            9router-go-windows-amd64.exe
+          do
+            test -s "$asset" || { echo "missing release asset: $asset" >&2; exit 1; }
+          done
+          # A static binary has no interpreter; a dynamically linked one would
+          # fail on a host whose glibc differs from the runner's.
+          file 9router-go-linux-amd64
+          if file 9router-go-linux-amd64 | grep -q 'dynamically linked'; then
+            echo "linux-amd64 is dynamically linked; release binaries must be static" >&2
+            exit 1
+          fi

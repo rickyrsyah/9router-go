@@ -76,6 +76,13 @@ bench-go:
 	go run ./benchmark/runner.go
 
 ## cross — cross-compile Linux/macOS/Windows release binaries
+#
+# cgo must be off here. With it on, the arm64 and darwin targets need a C cross
+# toolchain the runner does not have, and the failure is opaque:
+#   # runtime/cgo
+#   gcc_arm64.S:52: error: unknown use of instruction mnemonic without a size suffix
+# Every dependency is pure Go (modernc.org/sqlite), so a static build is correct.
+cross: export CGO_ENABLED := 0
 cross:
 	GOOS=linux GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o $(BINARY_NAME)-linux-amd64 ./cmd/9router-go/
 	GOOS=linux GOARCH=arm64 go build -ldflags="$(LDFLAGS)" -o $(BINARY_NAME)-linux-arm64 ./cmd/9router-go/
