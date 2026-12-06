@@ -5310,8 +5310,12 @@
               <label for="k-max-rpd">Max Requests / Day (RPD)</label>
               <input type="number" id="k-max-rpd" min="0" step="1" placeholder="Unlimited" oninput="updateKeyPolicyBadges()">
             </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="k-max-tokens">Max Tokens / Day</label>
+              <input type="number" id="k-max-tokens" min="0" step="1" placeholder="Unlimited" oninput="updateKeyPolicyBadges()">
+            </div>
           </div>
-          <p class="hint-text" style="margin-top: 8px;">Leave empty or 0 for unlimited requests. Daily quota resets at 00:00 UTC.</p>
+          <p class="hint-text" style="margin-top: 8px;">Leave empty or 0 for unlimited requests or tokens. Daily quota resets at 00:00 UTC.</p>
         </div>
       </div>
     </div>
@@ -5441,8 +5445,12 @@
             <label for="key-acl-max-rpd">Max Requests / Day (RPD)</label>
             <input type="number" id="key-acl-max-rpd" min="0" step="1" placeholder="Unlimited" oninput="updateKeyPolicyBadges()">
           </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="key-acl-max-tokens">Max Tokens / Day</label>
+            <input type="number" id="key-acl-max-tokens" min="0" step="1" placeholder="Unlimited" oninput="updateKeyPolicyBadges()">
+          </div>
         </div>
-        <p class="hint-text" style="margin-top: 8px;">Leave empty or 0 for unlimited requests. Daily quota resets at 00:00 UTC.</p>
+        <p class="hint-text" style="margin-top: 8px;">Leave empty or 0 for unlimited requests or tokens. Daily quota resets at 00:00 UTC.</p>
       </div>
     </div>
 
@@ -9094,13 +9102,10 @@
     if (lastProviderDetail) renderProviderDetail(lastProviderDetail);
   }
 
-  // Batch test every model of the provider. Calls the per-model endpoint so
-  // progress updates in real time and a failure in one model never aborts
-  // the rest. Mirrors the upstream "Test All Models" toolbar.
+  // Batch test every model of the provider. The server owns quorum, pacing,
+  // rate-limit handling, and auto-disable, so the browser makes one request
+  // and receives one final payload instead of a response per model.
   async function testAllModels(providerId) {
-    const parallel = parallelTestMode;
-    const autoDisable = autoDisableFailed;
-
     const btn = document.getElementById("test-all-models-btn");
     const stopBtn = document.getElementById("test-stop-btn");
     const progress = document.getElementById("model-test-progress");
@@ -9111,105 +9116,81 @@
     const signal = activeTestController.signal;
     const modelIds = ((lastProviderDetail && lastProviderDetail.models) || []).map(m => m.modelId);
     const total = modelIds.length;
-    let done = 0;
-    let okCount = 0;
-    let failCount = 0;
-    // How many models were actually disabled. Distinct from failCount because a
-    // timeout counts as a failure to report but must not remove anything.
-    let removed = 0;
-    // Ids the run deleted server-side, so the final repaint can drop them from
-    // the cached detail without a re-fetch.
-    const removedModelIds = new Set();
-
-    const tick = () => {
-      if (progress) progress.innerText = `${done}/${total} — ${okCount} ok, ${failCount} error`;
-    };
-
-    // Test one model and update counters + per-row state.
-    const testOne = async (modelId) => {
-      if (signal.aborted) return;
-      testingModelIds.add(modelId);
-      try {
-        const res = await api(`/api/dashboard/models/test`, {
-          method: "POST",
-          signal,
-          body: JSON.stringify({ model: `${currentModelAlias}/${modelId}`, kind: "llm" })
-        });
-        const data = await res.json().catch(() => ({}));
-        modelTestResults[modelId] = data.ok ? "ok" : "error";
-        if (data.latencyMs != null) modelTestLatency[modelId] = data.latencyMs;
-        if (!data.ok) {
-          modelTestError[modelId] = errorMessage(data, res.status) || "failed";
-          modelTestRetryable[modelId] = isRetryableFailure(data, res.status);
-          failCount++;
-        }
-        else okCount++;
-        const shouldAutoDisable = autoDisable && !data.ok && (
-          autoDisableMode === "full" ? true : (!data.timedOut && !modelTestRetryable[modelId])
-        );
-        if (shouldAutoDisable) {
-          await api(`/api/dashboard/providers/${encodeURIComponent(providerId)}/models?modelId=${encodeURIComponent(modelId)}`, { method: "DELETE" });
-          removed++;
-          removedModelIds.add(modelId);
-          // Drop the row the moment its delete lands — a 458-model run must not
-          // keep dead rows on screen until the whole sweep finishes.
-          dropRemovedRowsFromCache(providerId, removedModelIds);
-        }
-      } catch (e) {
-        if (e && e.name === "AbortError") return;
-        modelTestResults[modelId] = "error";
-        modelTestError[modelId] = String(e);
-        failCount++;
-        if (autoDisable && autoDisableMode === "full") {
-          try {
-            await api(`/api/dashboard/providers/${encodeURIComponent(providerId)}/models?modelId=${encodeURIComponent(modelId)}`, { method: "DELETE" });
-            removed++;
-            removedModelIds.add(modelId);
-            dropRemovedRowsFromCache(providerId, removedModelIds);
-          } catch (_) {}
-        }
-      } finally {
-        testingModelIds.delete(modelId);
-        done++;
-        tick();
-        renderProviderDetailRefresh();
-      }
-    };
-
-    try {
-      if (parallel) {
-        // Bounded concurrency, not Promise.all. Firing every model at once is
-        // what produced the false failures: a 110-model node hit its upstream's
-        // rate limiter, every limiter response looked like a dead model, and
-        // auto-disable removed working entries. A small window keeps the run
-        // fast while staying under the provider's limit.
-        const limit = Math.max(1, Math.min(6, modelIds.length));
-        let cursor = 0;
-        const worker = async () => {
-          while (!signal.aborted) {
-            const i = cursor++;
-            if (i >= modelIds.length) return;
-            await testOne(modelIds[i]);
-          }
-        };
-        await Promise.all(Array.from({ length: limit }, worker));
-      } else {
-        for (const id of modelIds) {
-          if (signal.aborted) break;
-          await testOne(id);
-        }
-      }
-    } finally {
-      modelIds.forEach(id => testingModelIds.delete(id));
-      tick();
+    if (!total) {
       if (btn) btn.disabled = false;
       if (stopBtn) stopBtn.style.display = "none";
       activeTestController = null;
-      if (autoDisable && removed > 0 && lastProviderDetail && lastProviderDetail.provider === providerId) {
-        // Anything still queued (e.g. an abort landed between add and drop)
-        // goes now; per-model deletes already dropped their rows live.
-        dropRemovedRowsFromCache(providerId, removedModelIds);
+      return;
+    }
+    modelIds.forEach(id => testingModelIds.add(id));
+    if (progress) progress.innerText = `Testing ${total} models…`;
+    renderProviderDetailRefresh();
+
+    const payload = {
+      parallel: parallelTestMode,
+      autoDisableFailed,
+      autoDisableMode,
+      successQuorum: 1,
+      delayMs: 500,
+      maxConcurrency: 6,
+    };
+
+    try {
+      const res = await api(`/api/dashboard/providers/${encodeURIComponent(providerId)}/test-models`, {
+        method: "POST",
+        signal,
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!Array.isArray(data.results)) {
+        throw new Error(errorMessage(data, res.status) || "Test All Models failed");
       }
+
+      const removed = new Set();
+      for (const item of data.results) {
+        const modelId = String(item.modelId || "");
+        const bare = modelId.includes("/") ? modelId.slice(modelId.indexOf("/") + 1) : modelId;
+        if (!bare) continue;
+        modelTestResults[bare] = item.ok ? "ok" : "error";
+        if (item.latencyMs != null) modelTestLatency[bare] = item.latencyMs;
+        if (!item.ok) {
+          modelTestError[bare] = item.error || "failed";
+          modelTestRetryable[bare] = isRetryableFailure(item, item.status || res.status);
+        }
+      }
+      for (const full of (data.summary && data.summary.removedModelIds) || []) {
+        const s = String(full || "");
+        if (s.includes("/")) removed.add(s.slice(s.indexOf("/") + 1));
+      }
+      if (removed.size) dropRemovedRowsFromCache(providerId, removed);
+
+      const summary = data.summary || {};
+      const tested = summary.tested != null ? summary.tested : data.results.length;
+      const passed = summary.passed != null ? summary.passed : data.results.filter(x => x.ok).length;
+      const failed = summary.failed != null ? summary.failed : tested - passed;
+      const skipped = summary.skipped || 0;
+      if (progress) {
+        progress.innerText = `${tested}/${summary.total || total} — ${passed} ok, ${failed} error` +
+          (skipped ? ` · ${skipped} skipped` : "");
+      }
+
+      const reason = summary.abortedReason || "";
+      if (res.status === 429 || reason === "rate_limited" || reason === "token_budget_exhausted") {
+        toast(errorMessage(data, res.status) || "Test stopped by a rate or token limit.", true);
+      } else if (res.status >= 500) {
+        toast(errorMessage(data, res.status) || "Every tested model failed.", true);
+      } else if (summary.stoppedEarly) {
+        toast(`Success quorum reached after ${tested} test${tested === 1 ? "" : "s"}; remaining models were skipped.`);
+      }
+    } catch (e) {
+      if (!(e && e.name === "AbortError")) {
+        toast("Test All Models failed: " + String(e && e.message ? e.message : e), true);
+      }
+    } finally {
+      modelIds.forEach(id => testingModelIds.delete(id));
+      if (btn) btn.disabled = false;
+      if (stopBtn) stopBtn.style.display = "none";
+      activeTestController = null;
       renderProviderDetailRefresh();
     }
   }
@@ -14076,6 +14057,9 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
     if (k.maxRpd && Number(k.maxRpd) > 0) {
       parts.push(`<span class="acl-badge" title="Max ${Number(k.maxRpd)} requests per day">${Number(k.maxRpd)}/day</span>`);
     }
+    if (k.maxTokensPerDay && Number(k.maxTokensPerDay) > 0) {
+      parts.push(`<span class="acl-badge" title="Max ${Number(k.maxTokensPerDay)} tokens per day">${Number(k.maxTokensPerDay)} tokens/day</span>`);
+    }
     if (k.expiresAt) {
       const expDate = new Date(k.expiresAt);
       const isExp = !isNaN(expDate.getTime()) && expDate.getTime() < Date.now();
@@ -14660,8 +14644,8 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
   }
   function _keyLimitIds(group) {
     return group === "create"
-      ? { exp: "k-expires-at", hint: "k-expires-hint", rpm: "k-max-rpm", rpd: "k-max-rpd" }
-      : { exp: "key-acl-expires-at", hint: "key-acl-expires-hint", rpm: "key-acl-max-rpm", rpd: "key-acl-max-rpd" };
+      ? { exp: "k-expires-at", hint: "k-expires-hint", rpm: "k-max-rpm", rpd: "k-max-rpd", tokens: "k-max-tokens" }
+      : { exp: "key-acl-expires-at", hint: "key-acl-expires-hint", rpm: "key-acl-max-rpm", rpd: "key-acl-max-rpd", tokens: "key-acl-max-tokens" };
   }
   function _presetToISO(preset) {
     const now = Date.now();
@@ -14708,13 +14692,15 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
     }
     updateKeyPolicyBadges();
   }
-  function setKeyLimitsForm(group, expiresAt, maxRpm, maxRpd) {
+  function setKeyLimitsForm(group, expiresAt, maxRpm, maxRpd, maxTokensPerDay) {
     const ids = _keyLimitIds(group);
     const rpmEl = document.getElementById(ids.rpm);
     const rpdEl = document.getElementById(ids.rpd);
+    const tokensEl = document.getElementById(ids.tokens);
     const inp = document.getElementById(ids.exp);
     if (rpmEl) rpmEl.value = (maxRpm && Number(maxRpm) > 0) ? String(maxRpm) : "";
     if (rpdEl) rpdEl.value = (maxRpd && Number(maxRpd) > 0) ? String(maxRpd) : "";
+    if (tokensEl) tokensEl.value = (maxTokensPerDay && Number(maxTokensPerDay) > 0) ? String(maxTokensPerDay) : "";
     if (expiresAt) {
       if (inp) inp.value = _toLocalDatetimeInput(expiresAt);
       selectKeyExpiryPreset(group, "custom");
@@ -14745,6 +14731,7 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
       expiresAt,
       maxRpm: parsePosInt(ids.rpm),
       maxRpd: parsePosInt(ids.rpd),
+      maxTokensPerDay: parsePosInt(ids.tokens),
     };
   }
   function updateKeyPolicyBadges() {
@@ -14754,7 +14741,7 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
       const kinds = aclPickerValues(kindName);
       const limits = readKeyLimitsForm(prefix);
       const modelCount = allowedModels ? allowedModels.length : (allowedProviders ? allowedProviders.length : 0);
-      const limitCount = (limits.expiresAt ? 1 : 0) + (limits.maxRpm ? 1 : 0) + (limits.maxRpd ? 1 : 0);
+      const limitCount = (limits.expiresAt ? 1 : 0) + (limits.maxRpm ? 1 : 0) + (limits.maxRpd ? 1 : 0) + (limits.maxTokensPerDay ? 1 : 0);
       const setBadge = (id, count) => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -14775,6 +14762,7 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
       if (kinds.length) parts.push(`${kinds.length} kind${kinds.length === 1 ? "" : "s"}`);
       if (limits.maxRpm) parts.push(`${limits.maxRpm} RPM`);
       if (limits.maxRpd) parts.push(`${limits.maxRpd}/day`);
+      if (limits.maxTokensPerDay) parts.push(`${limits.maxTokensPerDay} tokens/day`);
       if (limits.expiresAt) parts.push(`Exp ${limits.expiresAt.substring(0, 10)}`);
       sumEl.innerHTML = parts.length
         ? `Restricted: <strong>${_aclEsc(parts.join(" · "))}</strong>`
@@ -14854,6 +14842,7 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
     if (limits.expiresAt) payload.expiresAt = limits.expiresAt;
     if (limits.maxRpm) payload.maxRpm = limits.maxRpm;
     if (limits.maxRpd) payload.maxRpd = limits.maxRpd;
+    if (limits.maxTokensPerDay) payload.maxTokensPerDay = limits.maxTokensPerDay;
     try {
       const res = await api("/api/dashboard/keys", {
         method: "POST",
@@ -14890,7 +14879,7 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
     document.getElementById("key-acl-id").value = id;
     document.getElementById("key-acl-target").textContent = `Key: ${k.name || "Unnamed"}`;
     switchKeyPolicyTab("edit-key", "models");
-    setKeyLimitsForm("edit", k.expiresAt || null, k.maxRpm || null, k.maxRpd || null);
+    setKeyLimitsForm("edit", k.expiresAt || null, k.maxRpm || null, k.maxRpd || null, k.maxTokensPerDay || null);
     document.getElementById("key-acl-modal").classList.add("active");
     Promise.all([
       initAclTree("key-acl-access", k.allowedProviders || [], k.allowedModels || []),
@@ -14914,6 +14903,7 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
       expiresAt: limits.expiresAt,
       maxRpm: limits.maxRpm,
       maxRpd: limits.maxRpd,
+      maxTokensPerDay: limits.maxTokensPerDay,
     };
     try {
       const res = await api(`/api/dashboard/keys/${id}/acl`, {
@@ -17166,4 +17156,3 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
 </script>
 </body>
 </html>
-

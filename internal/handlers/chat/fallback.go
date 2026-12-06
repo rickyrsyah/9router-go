@@ -560,7 +560,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 			APIKey:       apiKey,
 			Endpoint:     endpoint,
 		}
-		h.logUsage(logInfo, usage, latencyMs, body, metrics)
+		h.logUsage(ctx, logInfo, usage, latencyMs, body, metrics)
 		// Feed the "fastest" account strategy. For a stream, time to first
 		// token is what the user feels; lifetime of the request is not.
 		// Only the main chat path measures this — media/multimodal paths keep

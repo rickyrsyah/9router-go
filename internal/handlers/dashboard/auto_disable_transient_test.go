@@ -165,20 +165,21 @@ func TestModelRowLabelsRetryableFailures(t *testing.T) {
 	if !strings.Contains(ui, `modelTestRetryable[m.modelId] ? 'rate limited' : 'failed'`) {
 		t.Error("the row does not distinguish a retryable failure from a permanent one")
 	}
-	if !strings.Contains(ui, "&& !modelTestRetryable[modelId]") {
-		t.Error("auto-disable does not skip retryable failures on the client")
+	if !strings.Contains(ui, "autoDisableFailed,\n      autoDisableMode,") {
+		t.Error("Test All Models does not send the auto-disable policy to the server")
 	}
 }
 
-// Parallel runs must be bounded. Promise.all over every model is what provoked
-// the rate limits that were then mistaken for dead models.
+// Parallel runs must be bounded. The batch endpoint owns the worker pool now,
+// so the request carries an explicit concurrency cap instead of a browser-side
+// Promise.all over every model.
 func TestParallelTestIsBounded(t *testing.T) {
 	ui := readEmbeddedUI(t)
 
 	if strings.Contains(ui, "Promise.all(modelIds.map(testOne))") {
 		t.Error("parallel test still fires every model at once")
 	}
-	if !strings.Contains(ui, "const limit = Math.max(1, Math.min(6, modelIds.length))") {
-		t.Error("parallel test has no concurrency bound")
+	if !strings.Contains(ui, "maxConcurrency: 6") {
+		t.Error("Test All Models does not send a bounded concurrency")
 	}
 }
