@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -34,8 +35,18 @@ func NewKeyRateLimiter() *KeyRateLimiter {
 // rejected, it returns allowed=false, a human-readable reason, and a
 // Retry-After duration in seconds.
 func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int, now time.Time) (allowed bool, reason string, retryAfterSec int) {
+	return l.AllowSubject(keyID, maxRpm, maxRpd, maxTokensPerDay, now, "API key")
+}
+
+// AllowSubject is Allow with a caller-supplied label in the rejection reason.
+// All three limits <= 0 means unlimited: no bucket is created and no request
+// timestamp is recorded.
+func (l *KeyRateLimiter) AllowSubject(keyID string, maxRpm, maxRpd, maxTokensPerDay int, now time.Time, subject string) (allowed bool, reason string, retryAfterSec int) {
 	if maxRpm <= 0 && maxRpd <= 0 && maxTokensPerDay <= 0 {
 		return true, "", 0
+	}
+	if subject == "" {
+		subject = "Request"
 	}
 
 	l.mu.Lock()
@@ -77,7 +88,7 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int
 		if wait < 1 {
 			wait = 1
 		}
-		return false, "API key rate limit exceeded (requests per minute).", wait
+		return false, fmt.Sprintf("%s rate limit exceeded (requests per minute).", subject), wait
 	}
 
 	if maxRpd > 0 && b.dayCount >= maxRpd {
@@ -86,7 +97,7 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int
 		if wait < 1 {
 			wait = 1
 		}
-		return false, "API key daily request limit exceeded.", wait
+		return false, fmt.Sprintf("%s daily request limit exceeded.", subject), wait
 	}
 
 	if maxTokensPerDay > 0 && b.dayTokens >= maxTokensPerDay {
@@ -95,7 +106,7 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int
 		if wait < 1 {
 			wait = 1
 		}
-		return false, "API key daily token limit exceeded.", wait
+		return false, fmt.Sprintf("%s daily token limit exceeded.", subject), wait
 	}
 
 	if maxRpm > 0 {

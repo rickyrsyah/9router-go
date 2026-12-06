@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +84,35 @@ func TestKeyRateLimiterDailyTokensAndSink(t *testing.T) {
 	lim.mu.Unlock()
 	if got != 25 {
 		t.Fatalf("token sink charged %d, want 25", got)
+	}
+}
+
+func TestAllowSubjectUnlimitedCreatesNoBucket(t *testing.T) {
+	lim := NewKeyRateLimiter()
+	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	if ok, _, _ := lim.AllowSubject("provider-x", 0, 0, 0, t0, "Provider"); !ok {
+		t.Fatal("unset limits must allow the request")
+	}
+	lim.mu.Lock()
+	_, exists := lim.buckets["provider-x"]
+	lim.mu.Unlock()
+	if exists {
+		t.Fatal("unlimited provider must not create a limiter bucket")
+	}
+}
+
+func TestAllowSubjectUsesProviderLabel(t *testing.T) {
+	lim := NewKeyRateLimiter()
+	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	if ok, _, _ := lim.AllowSubject("provider-y", 1, 0, 0, t0, "Provider"); !ok {
+		t.Fatal("first provider request should be allowed")
+	}
+	ok, reason, retry := lim.AllowSubject("provider-y", 1, 0, 0, t0.Add(time.Second), "Provider")
+	if ok || retry < 1 {
+		t.Fatalf("second provider request should be rejected, got ok=%v retry=%d", ok, retry)
+	}
+	if !strings.Contains(reason, "Provider rate limit exceeded") {
+		t.Fatalf("reason = %q, want Provider label", reason)
 	}
 }
 

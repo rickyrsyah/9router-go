@@ -45,6 +45,13 @@ type ProviderStrategy struct {
 	// "use the built-in default for this provider".
 	TestModel string `json:"testModel,omitempty"`
 
+	// Optional provider-wide limits. Zero or absent means unlimited. Negative
+	// values are rejected during settings decode. Limits aggregate every account
+	// of the provider and are enforced by the in-memory provider limiter.
+	MaxRpm          int `json:"maxRpm,omitempty"`
+	MaxRpd          int `json:"maxRpd,omitempty"`
+	MaxTokensPerDay int `json:"maxTokensPerDay,omitempty"`
+
 	// Extra holds every key of this provider's strategy object that this struct
 	// does not model, exactly as it was stored. The settings blob is shared with
 	// VansRouter, which also writes strictModelAssignment here. Dropping those on
@@ -64,6 +71,9 @@ var knownStrategyKeys = map[string]bool{
 	"stickyRoundRobinLimit": true,
 	"accountStrategy":       true,
 	"testModel":             true,
+	"maxRpm":                true,
+	"maxRpd":                true,
+	"maxTokensPerDay":       true,
 }
 
 // IsEmpty reports whether the strategy carries no configuration at all, counting
@@ -78,6 +88,9 @@ func (p ProviderStrategy) IsEmpty() bool {
 		p.AccountStrategy == "" &&
 		p.StickyRoundRobinLimit == 0 &&
 		p.TestModel == "" &&
+		p.MaxRpm == 0 &&
+		p.MaxRpd == 0 &&
+		p.MaxTokensPerDay == 0 &&
 		len(p.Extra) == 0
 }
 
@@ -156,6 +169,27 @@ func (p *ProviderStrategy) UnmarshalJSON(data []byte) error {
 	if sr, ok := raw["stickyRoundRobinLimit"].(float64); ok && sr > 0 {
 		p.StickyRoundRobinLimit = int(sr)
 	}
+	if v, ok := raw["maxRpm"]; ok && v != nil {
+		n, err := nonNegativeInt(v, "maxRpm")
+		if err != nil {
+			return err
+		}
+		p.MaxRpm = n
+	}
+	if v, ok := raw["maxRpd"]; ok && v != nil {
+		n, err := nonNegativeInt(v, "maxRpd")
+		if err != nil {
+			return err
+		}
+		p.MaxRpd = n
+	}
+	if v, ok := raw["maxTokensPerDay"]; ok && v != nil {
+		n, err := nonNegativeInt(v, "maxTokensPerDay")
+		if err != nil {
+			return err
+		}
+		p.MaxTokensPerDay = n
+	}
 	for k, v := range raw {
 		if knownStrategyKeys[k] {
 			continue
@@ -200,6 +234,15 @@ func (p ProviderStrategy) MarshalJSON() ([]byte, error) {
 	}
 	if p.TestModel != "" {
 		out["testModel"] = p.TestModel
+	}
+	if p.MaxRpm > 0 {
+		out["maxRpm"] = p.MaxRpm
+	}
+	if p.MaxRpd > 0 {
+		out["maxRpd"] = p.MaxRpd
+	}
+	if p.MaxTokensPerDay > 0 {
+		out["maxTokensPerDay"] = p.MaxTokensPerDay
 	}
 	return json.Marshal(out)
 }
@@ -485,6 +528,15 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 				if sr, ok := vm["stickyRoundRobinLimit"].(float64); ok && sr > 0 {
 					strat.StickyRoundRobinLimit = int(sr)
 				}
+				if v, ok := vm["maxRpm"].(float64); ok && v > 0 {
+					strat.MaxRpm = int(v)
+				}
+				if v, ok := vm["maxRpd"].(float64); ok && v > 0 {
+					strat.MaxRpd = int(v)
+				}
+				if v, ok := vm["maxTokensPerDay"].(float64); ok && v > 0 {
+					strat.MaxTokensPerDay = int(v)
+				}
 				// Preserve any key we do not model (strictModelAssignment, …) so a
 				// read/write round-trip cannot destroy it.
 				for k, kv := range vm {
@@ -502,6 +554,19 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	}
 
 	return s, nil
+}
+
+// nonNegativeInt converts a decoded JSON number to a non-negative int. The
+// settings request must not silently turn an invalid limit into unlimited.
+func nonNegativeInt(v any, name string) (int, error) {
+	f, ok := v.(float64)
+	if !ok {
+		return 0, fmt.Errorf("%s must be a number", name)
+	}
+	if f < 0 || f != float64(int(f)) {
+		return 0, fmt.Errorf("%s must be a non-negative integer", name)
+	}
+	return int(f), nil
 }
 
 // parseStringSlice extracts a []string from a decoded JSON value, dropping

@@ -3,8 +3,8 @@ package media
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -95,6 +95,9 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if chat.EnforceModelACL(w, r, modelInfo, reqBody.Model, "embedding") {
+		return
+	}
+	if h.rejectProviderLimit(w, modelInfo.Provider) {
 		return
 	}
 
@@ -335,6 +338,9 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if h.rejectProviderLimit(w, modelInfo.Provider) {
+		return
+	}
 	_, connData, err := h.ChatH.GetBestConnection(modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, err.Error())
@@ -548,6 +554,21 @@ func (h *MediaHandler) HandleWebFetch(w http.ResponseWriter, r *http.Request) {
 	h.forwardMediaRequest(w, r, body, "gpt-4o", "/v1/web/fetch")
 }
 
+// rejectProviderLimit writes a 429 and returns true when the provider budget is
+// exhausted. Media requests are heavier than chat, so the check happens before
+// any connection is selected or any upstream call is made.
+func (h *MediaHandler) rejectProviderLimit(w http.ResponseWriter, provider string) bool {
+	allowed, reason, retryAfter := h.ChatH.CheckProviderLimit(provider)
+	if allowed {
+		return false
+	}
+	if retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	}
+	handlerutil.WriteJSONError(w, http.StatusTooManyRequests, reason)
+	return true
+}
+
 func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Request, body []byte, defaultModel, endpoint string) {
 	model := defaultModel
 	var reqBody struct {
@@ -578,6 +599,10 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		for _, entry := range modelInfo.ComboModels {
 			subInfo, err := h.ChatH.ResolveModel(entry)
 			if err != nil {
+				continue
+			}
+			if allowed, reason, _ := h.ChatH.CheckProviderLimit(subInfo.Provider); !allowed {
+				lastErr = reason
 				continue
 			}
 			if endpoint == "/v1/search" && subInfo.Provider == "antigravity" {
@@ -672,6 +697,10 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("all combo models failed: %s", lastErr))
+		return
+	}
+
+	if h.rejectProviderLimit(w, modelInfo.Provider) {
 		return
 	}
 
@@ -818,41 +847,41 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			exec = executor.Get("opencode")
 		}
 		if exec != nil {
-		var isStream bool
-		var checkStream struct {
-			Stream bool `json:"stream"`
-		}
-		if err := json.Unmarshal(body, &checkStream); err == nil {
-			isStream = checkStream.Stream
-		}
+			var isStream bool
+			var checkStream struct {
+				Stream bool `json:"stream"`
+			}
+			if err := json.Unmarshal(body, &checkStream); err == nil {
+				isStream = checkStream.Stream
+			}
 
-		connID := ""
-		if conn != nil {
-			connID = conn.ID
-		}
+			connID := ""
+			if conn != nil {
+				connID = conn.ID
+			}
 
-		fwdErr := exec(w, &executor.Request{
-			Ctx:           r.Context(),
-			Client:        client,
-			Config:        providerCfg,
-			APIKey:        apiKey,
-			Body:          finalBody,
-			ModelName:     modelInfo.Model,
-			IsStream:      isStream,
-			IsCompact:     isCompact,
-			TranslateResp: false,
-			ConnectionID:  connID,
-			SessionID:     handlerutil.ExtractSessionID(r),
-			StartTime:     time.Now(),
-		})
-		if fwdErr != nil {
-			log.Error("media", "executor request failed", "endpoint", endpoint, "provider", modelInfo.Provider, "model", modelInfo.Model, "error", fwdErr)
-			handlerutil.WriteJSONError(w, http.StatusBadGateway, fwdErr.Error())
-			return
-		}
-		if conn != nil {
-			h.Repo.UpdateConnectionLastUsed(conn.ID, false)
-		}
+			fwdErr := exec(w, &executor.Request{
+				Ctx:           r.Context(),
+				Client:        client,
+				Config:        providerCfg,
+				APIKey:        apiKey,
+				Body:          finalBody,
+				ModelName:     modelInfo.Model,
+				IsStream:      isStream,
+				IsCompact:     isCompact,
+				TranslateResp: false,
+				ConnectionID:  connID,
+				SessionID:     handlerutil.ExtractSessionID(r),
+				StartTime:     time.Now(),
+			})
+			if fwdErr != nil {
+				log.Error("media", "executor request failed", "endpoint", endpoint, "provider", modelInfo.Provider, "model", modelInfo.Model, "error", fwdErr)
+				handlerutil.WriteJSONError(w, http.StatusBadGateway, fwdErr.Error())
+				return
+			}
+			if conn != nil {
+				h.Repo.UpdateConnectionLastUsed(conn.ID, false)
+			}
 			return
 		}
 	}

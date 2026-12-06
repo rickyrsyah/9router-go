@@ -6,6 +6,7 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlers/shared"
+	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/promptcache"
 	"9router/proxy/internal/proxy"
 	"9router/proxy/internal/proxy/executor"
@@ -30,6 +31,10 @@ type ChatHandler struct {
 	stickyState map[string]*comboStickyState
 	comboRtOnce sync.Once
 	comboRt     *comboRuntime
+	// providerLimiter enforces per-provider RPM/RPD/token budgets. Lazy so
+	// tests that build &ChatHandler{} directly still work.
+	providerLimiterOnce sync.Once
+	providerLimiter     *middleware.KeyRateLimiter
 	// leases backs cross-process coordination for providers that share one
 	// upstream session across processes (free-pi). Nil disables it.
 	leases executor.LeaseStore

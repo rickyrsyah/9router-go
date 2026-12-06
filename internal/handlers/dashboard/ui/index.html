@@ -7870,6 +7870,27 @@
       : "Applies to every account of this provider that has no proxy of its own.";
   }
 
+  // saveProviderLimits persists the provider-wide RPM/RPD/token budget. Blank
+  // and zero both mean unlimited, so an operator can clear a limit by emptying
+  // the field; negative or fractional input is clamped to the nearest valid
+  // value instead of being sent to the server.
+  function saveProviderLimits(providerId) {
+    if (!providerId) return;
+    const readLimit = (id) => {
+      const el = document.getElementById(id);
+      if (!el) return 0;
+      const raw = String(el.value || "").trim();
+      if (!raw) return 0;
+      const n = parseInt(raw, 10);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    saveAccountStrategy(providerId, {
+      maxRpm: readLimit("prov-max-rpm"),
+      maxRpd: readLimit("prov-max-rpd"),
+      maxTokensPerDay: readLimit("prov-max-tokens"),
+    });
+  }
+
   function renderNoAuthProxyCard(d) {
     const strat = (providerStrategies[d.provider] || {});
     // A saved random/sticky pool strategy (both removed) falls back to
@@ -7950,6 +7971,30 @@
               ? "Traffic uses the selected pool for every request. Multiple proxies in a pool rotate per request."
               : `Traffic rotates among the ${activePoolCount} eligible pools — one request per pool, in order. ` +
                 "Add more pools and enable rotation to spread traffic across them."}
+        </div>
+
+        <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
+          <div style="font-size:0.82rem; color:#ededed;">Provider Limits</div>
+          <div style="font-size:0.7rem; color:var(--muted); margin-bottom:8px;">
+            Applies to every account of this provider. Empty or 0 means unlimited; counters reset daily at UTC midnight.
+          </div>
+          <div class="add-form-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));">
+            <div>
+              <label class="field-label">Max RPM</label>
+              <input id="prov-max-rpm" type="number" min="0" step="1" value="${strat.maxRpm || ""}" placeholder="unlimited"
+                     onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
+            </div>
+            <div>
+              <label class="field-label">Max RPD</label>
+              <input id="prov-max-rpd" type="number" min="0" step="1" value="${strat.maxRpd || ""}" placeholder="unlimited"
+                     onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
+            </div>
+            <div>
+              <label class="field-label">Max Tokens / Day</label>
+              <input id="prov-max-tokens" type="number" min="0" step="1" value="${strat.maxTokensPerDay || ""}" placeholder="unlimited"
+                     onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
+            </div>
+          </div>
         </div>
 
         <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px; font-size:0.75rem; color:var(--muted);">
