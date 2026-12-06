@@ -3,7 +3,7 @@
 [![CI](https://github.com/arewedaks/9router-go/actions/workflows/ci.yml/badge.svg)](https://github.com/arewedaks/9router-go/actions/workflows/ci.yml)
 [![Release](https://github.com/arewedaks/9router-go/actions/workflows/release.yml/badge.svg)](https://github.com/arewedaks/9router-go/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/arewedaks/9router-go)](https://github.com/arewedaks/9router-go/releases/latest)
-[![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-lightgrey)](#install)
 
