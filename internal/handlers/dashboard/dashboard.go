@@ -1779,10 +1779,17 @@ var comboNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
 // comboStrategies is the set ApplyComboStrategy implements; anything else
 // silently behaves like "fallback", which is worse than rejecting it.
 var comboStrategies = map[string]bool{
-	"fallback":    true,
-	"round-robin": true,
-	"capacity":    true,
-	"fusion":      true,
+	"fallback":          true,
+	"priority":          true,
+	"round-robin":       true,
+	"capacity":          true,
+	"random":            true,
+	"strict-random":     true,
+	"least-used":        true,
+	"p2c":               true,
+	"lkgp":              true,
+	"context-optimized": true,
+	"fusion":            true,
 }
 
 // ComboPayload represents combo create/update request.

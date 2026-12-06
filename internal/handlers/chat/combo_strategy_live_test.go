@@ -226,3 +226,43 @@ func TestComboDeepseekModelCapacityKeepsPriorityAmongLargeContext(t *testing.T) 
 		t.Errorf("capacity must preserve configured order among large-context entries, got %v", got)
 	}
 }
+
+// least-used must spread calls once an entry has served. With two healthy
+// targets and no concurrency, the second call has to leave the first target.
+func TestComboLeastUsedAlternatesUpstream(t *testing.T) {
+	rig := newComboRig(t, "least-used", []string{"deepseek/deepseek-chat", "openrouter/deepseek/deepseek-chat"})
+
+	var served []string
+	for i := 0; i < 4; i++ {
+		out := rig.call(t, "turn")
+		switch {
+		case strings.Contains(out, "served by a"):
+			served = append(served, "a")
+		case strings.Contains(out, "served by b"):
+			served = append(served, "b")
+		default:
+			t.Fatalf("unexpected response: %s", out)
+		}
+	}
+	want := []string{"a", "b", "a", "b"}
+	if !reflect.DeepEqual(served, want) {
+		t.Fatalf("least-used served %v, want %v", served, want)
+	}
+}
+
+// lkgp pins to the entry that last succeeded, even after the configured head
+// becomes healthy again.
+func TestComboLKGPSticksToLastSuccess(t *testing.T) {
+	rig := newComboRig(t, "lkgp", []string{"deepseek/deepseek-chat", "openrouter/deepseek/deepseek-chat"})
+	rig.failA = true
+
+	if out := rig.call(t, "first"); !strings.Contains(out, "served by b") {
+		t.Fatalf("first call should fail over to b, got %s", out)
+	}
+	rig.failA = false
+	for i := 0; i < 3; i++ {
+		if out := rig.call(t, "next"); !strings.Contains(out, "served by b") {
+			t.Fatalf("lkgp call %d moved away from last good b: %s", i+1, out)
+		}
+	}
+}

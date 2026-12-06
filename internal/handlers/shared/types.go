@@ -16,7 +16,7 @@ type ModelInfo struct {
 	Model        string
 	ConnectionID string   // optional — set when the resolver already found a connection
 	ComboModels  []string // non-empty when resolved from a combo; each entry is "provider/model"
-	Strategy     string   // combo routing strategy: "fallback", "round-robin", "sticky", "fusion"
+	Strategy     string   // combo routing strategy: fallback, priority, round-robin, sticky, capacity, random, strict-random, least-used, p2c, lkgp, context-optimized, fusion
 	StickyLimit  int      // sticky round-robin: consecutive requests per model before rotating (default 1)
 }
 

@@ -50,7 +50,7 @@ Claude Code, Cursor, Cline and the rest: **[Client setup](#client-setup)**.
 
 ## What's in it
 
-**Routing.** Four combo strategies (fallback, round-robin, sticky, fusion), auto-capability-switch that floats vision/PDF/audio models to the front based on request content, turn-stickiness that pins multi-turn tool calling to one provider so thought signatures survive, and per-connection model locks that survive a restart.
+**Routing.** Combo strategies for ordered failover, round-robin/sticky rotation, random and strict-random selection, least-used and power-of-two load balancing, last-known-good affinity, prompt-size-aware context selection, capacity promotion, and fusion. Auto-capability-switch floats vision/PDF/audio models to the front based on request content, turn-stickiness pins multi-turn tool calling to one provider so thought signatures survive, and per-connection model locks survive a restart.
 
 **Provider breadth.** 128 providers behind one endpoint — OpenAI, Anthropic, Gemini, Grok, Groq, Mistral, DeepSeek, Kimi, Qwen, Copilot, Cline, Antigravity, Opencode, Ollama Cloud, Wally and the long tail. Each account can be added by OAuth, API key, or keyless public access, and every account is independently testable from the dashboard.
 
@@ -76,7 +76,7 @@ The Go binary serves the full management UI on the same port — no separate Nex
 | **Jailbreak** | Prompt-preset library with `.md` upload, per-model dropdown binding, live rendered preview |
 | **Proxy Pools** | Egress pool management with live health, cooldown state, and per-pool routing targets |
 | **Token Saver** | RTK compression, Caveman/Headroom/Ponytail toggles with levels |
-| **Combos** | Multi-model routing strategies (fallback, round-robin, sticky, fusion) |
+| **Combos** | Multi-model routing strategies (fallback/priority, round-robin, sticky, random, strict-random, least-used, p2c, lkgp, context-optimized, capacity, fusion) |
 
 ### Usage — live stats & topology
 
@@ -121,7 +121,7 @@ PUT    /api/dashboard/jailbreak/models     # arm/disarm a model
 
 **Routing & reliability**
 
-- **Combo strategies**: sticky round-robin, round-robin, fallback, fusion (multi-panel + judge)
+- **Combo strategies**: fallback/priority, round-robin, sticky, random, strict-random, least-used, p2c, lkgp, context-optimized, capacity, fusion (multi-panel + judge)
 - **Guarded model testing**: Test All Models runs one batch, stops after the first success, returns 200 on success, 429 when every failure is transient, and 502 when a model is permanently rejected
 - **Per-key budgets**: RPM, requests per day, and completed tokens per day, enforced before the next request with `Retry-After`
 - **Auto-capability-switch**: floats vision/pdf/audio-capable models to front based on request content
@@ -333,15 +333,22 @@ providers:
 How a request picks a provider, and what happens when one fails.
 
 <details>
-<summary><b>Combo strategies — fallback, round-robin, sticky, fusion</b></summary>
+<summary><b>Combo strategies — failover, load-aware, context-aware, fusion</b></summary>
 
 Combo models support multiple routing strategies, configurable per combo:
 
 | Strategy | Description |
 |----------|-------------|
-| **fallback** | Try models in order, skip on error (default) |
+| **fallback / priority** | Try models in order, skip on error (default) |
 | **round-robin** | Rotate starting index per request |
 | **sticky** | Round-robin with consecutive-use pinning; rotate after `stickyLimit` requests |
+| **random** | Deduplicate entries, then pick a uniform random starting entry |
+| **strict-random** | Uniform random starting entry without deduplication |
+| **least-used** | Prefer the entry with the fewest in-flight and historical attempts |
+| **p2c** | Sample two entries and try the one with the lighter load first |
+| **lkgp** | Pin to the last entry that answered successfully, then fall back to configured order |
+| **context-optimized** | Prefer the smallest context window that fits the estimated prompt |
+| **capacity** | Promote entries advertising at least a 200K context window, then keep configured order |
 | **fusion** | Fire all panel models in parallel → collect with quorum grace → judge synthesizes final answer |
 
 All strategies support **auto-capability-switch**: if the request body contains images or PDFs, capable models (OpenAI, Anthropic, Gemini, etc.) are floated to the front automatically.

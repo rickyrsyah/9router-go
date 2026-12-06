@@ -5185,11 +5185,18 @@
     <div class="form-group">
       <label>Fallback Strategy</label>
       <select id="c-strategy" onchange="onComboStrategyChange()">
-        <option value="fallback">Fallback (Failover to next model on 429/5xx)</option>
+        <option value="fallback">Fallback / Priority (Failover in listed order)</option>
         <option value="round-robin">Round Robin (Load balance across list)</option>
         <option value="capacity">Capacity (>200K context only, then priority)</option>
+        <option value="context-optimized">Context Optimized (Best fit for prompt size)</option>
+        <option value="least-used">Least Used (Lowest current load)</option>
+        <option value="p2c">Power of Two Choices (Sample two, use lighter)</option>
+        <option value="random">Random (Uniform, deduplicated)</option>
+        <option value="strict-random">Strict Random (Allow repeats)</option>
+        <option value="lkgp">Last Known Good (Stick to last success)</option>
         <option value="fusion">Fusion (Query all, judge synthesizes one answer)</option>
       </select>
+      <p class="hint-text" id="c-combo-strategy-hint">Failover in the listed order when an entry is rate-limited or unavailable.</p>
       <p class="hint-text" id="c-fusion-hint" style="display:none;">
         The first model in the list acts as the judge that synthesizes the panel answers.
       </p>
@@ -13696,7 +13703,10 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
   // them path-safe rather than letting any string through to the router.
   const COMBO_NAME_RE = /^[a-zA-Z0-9_.\-]+$/;
   // Mirrors the server's Strategy whitelist in dashboard.go.
-  const COMBO_STRATEGIES = new Set(["fallback", "round-robin", "capacity", "fusion"]);
+  const COMBO_STRATEGIES = new Set([
+    "fallback", "round-robin", "capacity", "context-optimized", "least-used",
+    "p2c", "random", "strict-random", "lkgp", "fusion"
+  ]);
 
   // Working copy for the open modal: ["provider/model", ...] in priority order.
   let comboModels = [];
@@ -13735,6 +13745,20 @@ if (input) input.placeholder = "http://127.0.0.1:20128/auth-callback?code=…&st
   function onComboStrategyChange() {
     const s = document.getElementById("c-strategy").value;
     document.getElementById("c-fusion-hint").style.display = s === "fusion" ? "block" : "none";
+    const hints = {
+      fallback: "Failover in the listed order when an entry is rate-limited or unavailable.",
+      "round-robin": "Rotate the starting entry so traffic is spread across the list.",
+      capacity: "Promote entries advertising at least a 200K context window, then keep configured order.",
+      "context-optimized": "Prefer the smallest context window that still fits this request.",
+      "least-used": "Prefer the entry with the fewest in-flight and historical attempts.",
+      p2c: "Sample two entries and try the one with the lighter load first.",
+      random: "Pick a uniformly random entry after removing duplicates.",
+      "strict-random": "Pick a uniformly random entry without removing duplicates.",
+      lkgp: "Try the last entry that answered successfully before falling back to configured order.",
+      fusion: "Query all panel models and let the first model judge the answers."
+    };
+    const hint = document.getElementById("c-combo-strategy-hint");
+    if (hint) hint.textContent = hints[s] || hints.fallback;
   }
 
   function renderComboModels() {
