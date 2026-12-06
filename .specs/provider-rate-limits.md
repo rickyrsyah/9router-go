@@ -28,4 +28,4 @@ date: 2026-12-06
 - [x] Enforce provider limits in chat, combo, and fusion without connection locks.
 - [x] Enforce provider limits in media forwarding paths.
 - [x] Add Provider Limits controls to the provider dashboard.
-- [x] Pass `go vet` and `go test` with Go 1.26 and the `jsonv2` experiment.
+- [x] Pass `go vet` and `go test` with Go 1.27.
