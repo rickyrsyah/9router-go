@@ -5,8 +5,6 @@ import (
 	"sort"
 	"sync"
 	"time"
-
-	"9router/proxy/internal/providers"
 )
 
 // comboEntryLoad is the routing state used by load-aware combo strategies.
@@ -305,11 +303,4 @@ func rankComboByStrategy(h *ChatHandler, strategy string, models []string, combo
 	default:
 		return stableComboOrder(models)
 	}
-}
-
-// entryContextWindowForPrompt is exposed for tests to avoid depending on the
-// live catalog for every assertion.
-func entryContextWindowForPrompt(provider, model string) int {
-	cw, _ := providers.GetModelTokenLimitsFor(provider, model)
-	return cw
 }

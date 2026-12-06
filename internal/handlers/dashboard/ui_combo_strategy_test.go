@@ -5,9 +5,10 @@ import (
 	"testing"
 )
 
-// The combo editor and the server whitelist must agree. A strategy the UI can
-// select but the server rejects is a dead option; a server strategy the UI
-// cannot select is unreachable from the dashboard.
+// The combo editor and the server whitelist must agree on the strategies a
+// user can select. A strategy the UI can select but the server rejects is a
+// dead option; a server strategy the UI cannot select is unreachable from the
+// dashboard.
 func TestComboStrategyWhitelistMatchesUI(t *testing.T) {
 	ui := readEmbeddedUI(t)
 
@@ -21,6 +22,20 @@ func TestComboStrategyWhitelistMatchesUI(t *testing.T) {
 		}
 		if !strings.Contains(ui, `value="`+strategy+`"`) {
 			t.Errorf("combo editor is missing option %q", strategy)
+		}
+	}
+
+	// "priority" is a legacy alias for "fallback". The server accepts it, but
+	// the editor only offers the canonical name.
+	if !comboStrategies["priority"] {
+		t.Error("server whitelist dropped the legacy priority alias")
+	}
+	for strategy := range comboStrategies {
+		if strategy == "priority" {
+			continue
+		}
+		if !strings.Contains(ui, `value="`+strategy+`"`) {
+			t.Errorf("server strategy %q has no combo editor option", strategy)
 		}
 	}
 
