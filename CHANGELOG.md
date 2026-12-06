@@ -22,6 +22,12 @@
 - `.github/workflows/release.yml` — `CGO_ENABLED=0` eksplisit pada job `binaries` (tidak menggantungkan diri pada default runner atau Makefile), langkah baru yang memverifikasi kelima asset ada dan tidak kosong, menolak biner dinamis, dan memastikan `9router-go version` menyebut nomor tag. Langkah checksum kini menjalankan `sha256sum -c` sehingga sidecar yang salah tidak pernah terunggah, karena checksum yang tidak cocok membuat updater menolak biner yang sebenarnya baik.
 - `README.md` — badge Go 1.26 → 1.27 agar tidak mengklaim versi yang tidak bisa membangun proyek.
 
+**Sumber update dipindah ke fork ini (`rickyrsyah/9router-go`):**
+- `internal/updater/updater.go` — `DefaultRepoSlug = "rickyrsyah/9router-go"` sekarang satu-satunya tempat slug ditulis; `DefaultUpdateURL` dan `DefaultGitHubRepo` diturunkan darinya supaya keduanya tidak bisa berbeda. `TrustedUpdateOwners` hanya berisi `rickyrsyah`. Owner ancestor sengaja tidak dipercaya: rilis di sana memakai nama asset yang identik, jadi satu update bisa menimpa build fork ini dengan biner upstream dan menghapus semua perubahan lokal tanpa terlihat gagal.
+- `.github/workflows/release.yml` — `downloadUrl` di `version.json` diturunkan dari `github.repository`, bukan hardcode. Sebelumnya rilis dari fork menulis halaman rilis upstream, dan resolver asset akan menolaknya sebagai sumber tak dipercaya: dashboard menampilkan update yang tidak akan pernah bisa dipasang.
+- `scripts/install.sh`, `scripts/update-9router.sh`, `version.json`, `README.md`, `ORIGIN.md` — semua menunjuk `rickyrsyah/9router-go`. Installer yang mengunduh dari satu proyek sementara dashboard update dari proyek lain adalah drift yang sama.
+- Diverifikasi live dengan manifest lokal: `downloadUrl` fork diterima (`NEW UPDATE AVAILABLE`), `downloadUrl` upstream ditolak (`update source is not a trusted repository: ... does not belong to any of [rickyrsyah]`).
+
 ### 🛠️ Fixes
 
 **Token Saver Page (RTK, Headroom, Caveman, Ponytail in one place):**
