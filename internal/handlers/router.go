@@ -275,6 +275,10 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 	// itself calls /api/dashboard/auth/status to decide what to render.
 	r.Get("/", dashH.ServeUI)
 	r.Get("/login", dashH.ServeUI)
+	// A stale PWA registration keeps probing /sw.js even though this dashboard
+	// has no service worker. Serving the no-op file removes the 404 noise from
+	// the Console Log tab and lets the old registration unregister itself.
+	r.Get("/sw.js", dashH.ServeServiceWorker)
 
 	// Provider brand logos used by the dashboard grid. Public on purpose: an
 	// <img> tag carries no Authorization header, and these are static images of
@@ -289,7 +293,6 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 	oauthPublic := oauth.NewOAuthHandler(repo)
 	r.Get("/oauth/antigravity/callback", oauthPublic.HandleAntigravityCallback)
 	r.Get("/oauth/gemini-cli/callback", oauthPublic.HandleGeminiCLICallback)
-
 
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)

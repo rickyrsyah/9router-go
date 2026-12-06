@@ -49,6 +49,31 @@ func TestSetupRoutes(t *testing.T) {
 	}
 }
 
+// A stale PWA registration requests /sw.js even though the dashboard has no
+// service worker. The route must answer with executable JavaScript instead of
+// a 404 that spams the Console Log tab.
+func TestServiceWorkerRouteServesNoopScript(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	r := chi.NewRouter()
+	SetupServerRouter(r, db.NewRepo(database), nil)
+
+	req := httptest.NewRequest("GET", "/sw.js", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("/sw.js status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("/sw.js content-type = %q, want javascript", ct)
+	}
+	if !strings.Contains(w.Body.String(), "unregister()") {
+		t.Fatalf("/sw.js body does not unregister the stale worker: %s", w.Body.String())
+	}
+}
+
 // Alysis's OAuth endpoints must be mounted ahead of the generic {provider}
 // wildcard. When /flow was missing, the request fell through to the wildcard
 // handler and the dashboard showed "no OAuth flow for provider: alysis" — the
