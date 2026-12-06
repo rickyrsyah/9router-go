@@ -6704,6 +6704,10 @@
   // routing for no-auth providers. Kept in state so the Proxy tab can save a
   // full-replace map without re-reading settings first.
   let providerStrategies = {};
+  // Live provider-limit snapshots (GET /api/dashboard/providers/{id}/limits),
+  // cached per provider so re-rendering the detail panel (every model test
+  // re-renders it) does not refetch — only an explicit Refresh or tab open does.
+  let providerLimitsSnapshots = {};
 
   // keepTab: passed by actions taken from inside the panel (add/import/remove
   // model, auto-disable) so a re-fetch does not kick the operator off the tab
@@ -7884,11 +7888,118 @@
       const n = parseInt(raw, 10);
       return Number.isFinite(n) && n > 0 ? n : 0;
     };
+    // saveAccountStrategy re-renders the panel, and renderProviderDetail
+    // refetches the live snapshot whenever the limits tab is the active one —
+    // which it always is here, because these inputs only exist on that tab.
     saveAccountStrategy(providerId, {
       maxRpm: readLimit("prov-max-rpm"),
       maxRpd: readLimit("prov-max-rpd"),
       maxTokensPerDay: readLimit("prov-max-tokens"),
     });
+  }
+
+  // renderProviderLimitsCard is the Provider Limits tab: the three limit
+  // inputs plus the live "used / limit (pct%)" rows backed by
+  // GET /api/dashboard/providers/{id}/limits. It used to sit at the bottom of
+  // the Proxy Routing card, where an operator policing budgets had to open a
+  // routing surface to read them.
+  function renderProviderLimitsCard(d) {
+    const strat = (providerStrategies[d.provider] || {});
+    return `
+      <div class="section-card" style="margin-top:4px;">
+        <div style="display:flex; align-items:flex-start; gap:12px; margin-bottom:14px;">
+          <div style="width:38px; height:38px; border-radius:50%; background:rgba(63,185,80,0.12); color:#3fb950; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            <span class="msym">speed</span>
+          </div>
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:0.85rem; color:#ededed;">Provider Limits</div>
+            <div style="font-size:0.72rem; color:var(--muted);">
+              Applies to every account of this provider. Empty or 0 means unlimited; counters reset daily at UTC midnight.
+            </div>
+          </div>
+          <button class="btn btn-sm" onclick="loadProviderLimits('${escapeHtml(d.provider)}', true)" title="Re-read the live counters">
+            <span class="msym" style="font-size:14px; vertical-align:-2px;">refresh</span><span class="btn-text"> Refresh</span>
+          </button>
+        </div>
+        <div class="add-form-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));">
+          <div>
+            <label class="field-label">Max RPM</label>
+            <input id="prov-max-rpm" type="number" min="0" step="1" value="${strat.maxRpm || ""}" placeholder="unlimited"
+                   onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
+          </div>
+          <div>
+            <label class="field-label">Max RPD</label>
+            <input id="prov-max-rpd" type="number" min="0" step="1" value="${strat.maxRpd || ""}" placeholder="unlimited"
+                   onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
+          </div>
+          <div>
+            <label class="field-label">Max Tokens / Day</label>
+            <input id="prov-max-tokens" type="number" min="0" step="1" value="${strat.maxTokensPerDay || ""}" placeholder="unlimited"
+                   onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
+          </div>
+        </div>
+        <div id="prov-limits-live" style="margin-top:14px;">${providerLimitsLiveHtml(d)}</div>
+      </div>`;
+  }
+
+  // providerLimitsLiveHtml renders the live usage rows from the cached
+  // snapshot (fetched by loadProviderLimits). A missing snapshot shows a
+  // loading line rather than zeros, which would read as "no traffic today".
+  function providerLimitsLiveHtml(d) {
+    const snap = providerLimitsSnapshots[d.provider];
+    if (!snap) {
+      return `<div style="font-size:0.75rem; color:var(--muted);">Loading live usage…</div>`;
+    }
+    const notLive = snap.live === false
+      ? `<div style="font-size:0.72rem; color:var(--warning); margin-bottom:8px;">
+           Counters unavailable: the dashboard is not attached to the serving engine.
+         </div>`
+      : "";
+    const rows = [
+      ["Requests / minute (RPM)", snap.usage.rpm, snap.limits.maxRpm, snap.percent.rpm, "Sliding 60s window"],
+      ["Requests today (RPD)", snap.usage.rpd, snap.limits.maxRpd, snap.percent.rpd, null],
+      ["Tokens today", snap.usage.tokensToday, snap.limits.maxTokensPerDay, snap.percent.tokensToday, null],
+    ].map(([label, used, limit, pct, hint]) => {
+      const nums = limit > 0
+        ? `${fmtNum(used)} / ${fmtNum(limit)} (${pct.toFixed(0)}% used)`
+        : `${fmtNum(used)} — unlimited`;
+      const bar = limit > 0
+        ? `<div class="quota-bar"><div class="quota-fill ${pct >= 90 ? "crit" : (pct >= 70 ? "warn" : "")}" style="width:${Math.min(100, pct).toFixed(1)}%"></div></div>`
+        : "";
+      const reset = hint || (snap.resetAt ? `Resets at UTC midnight (${relativeReset(snap.resetAt)})` : "");
+      return `<div class="quota-row">
+        <div class="quota-label">
+          <span>${label}</span>
+          <span class="quota-nums">${nums}</span>
+        </div>
+        ${bar}
+        ${reset ? `<div class="quota-reset">${reset}</div>` : ""}
+      </div>`;
+    }).join("");
+    return `${notLive}${rows}
+      <div style="margin-top:8px; font-size:0.7rem; color:var(--muted);">
+        Counters are in-memory: a restart clears today's usage. Requests are only counted while the matching limit is set.
+      </div>`;
+  }
+
+  // loadProviderLimits fetches the live snapshot for the Provider Limits tab.
+  // Only the #prov-limits-live region is rewritten — the inputs keep their
+  // focus and unsaved edits while the numbers refresh.
+  async function loadProviderLimits(providerId, force) {
+    if (!providerId) return;
+    if (!force && providerLimitsSnapshots[providerId]) return;
+    try {
+      const res = await api(`/api/dashboard/providers/${encodeURIComponent(providerId)}/limits`);
+      if (!res.ok) return;
+      providerLimitsSnapshots[providerId] = await res.json();
+    } catch (e) {
+      console.error(e);
+      return;
+    }
+    const el = document.getElementById("prov-limits-live");
+    if (el && lastProviderDetail && lastProviderDetail.provider === providerId) {
+      el.innerHTML = providerLimitsLiveHtml(lastProviderDetail);
+    }
   }
 
   function renderNoAuthProxyCard(d) {
@@ -7971,30 +8082,6 @@
               ? "Traffic uses the selected pool for every request. Multiple proxies in a pool rotate per request."
               : `Traffic rotates among the ${activePoolCount} eligible pools — one request per pool, in order. ` +
                 "Add more pools and enable rotation to spread traffic across them."}
-        </div>
-
-        <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
-          <div style="font-size:0.82rem; color:#ededed;">Provider Limits</div>
-          <div style="font-size:0.7rem; color:var(--muted); margin-bottom:8px;">
-            Applies to every account of this provider. Empty or 0 means unlimited; counters reset daily at UTC midnight.
-          </div>
-          <div class="add-form-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));">
-            <div>
-              <label class="field-label">Max RPM</label>
-              <input id="prov-max-rpm" type="number" min="0" step="1" value="${strat.maxRpm || ""}" placeholder="unlimited"
-                     onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
-            </div>
-            <div>
-              <label class="field-label">Max RPD</label>
-              <input id="prov-max-rpd" type="number" min="0" step="1" value="${strat.maxRpd || ""}" placeholder="unlimited"
-                     onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
-            </div>
-            <div>
-              <label class="field-label">Max Tokens / Day</label>
-              <input id="prov-max-tokens" type="number" min="0" step="1" value="${strat.maxTokensPerDay || ""}" placeholder="unlimited"
-                     onchange="saveProviderLimits('${escapeHtml(d.provider)}')">
-            </div>
-          </div>
         </div>
 
         <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px; font-size:0.75rem; color:var(--muted);">
@@ -8727,6 +8814,11 @@
       ? `<div id="dt-proxy" style="display:${activeDetailTab === 'proxy' ? 'block' : 'none'};">${renderNoAuthProxyCard(d)}</div>`
       : "";
 
+    // Provider Limits is its own tab: budgets are an operational concern, not a
+    // routing one. It sits after Available Models and before Proxy Routing.
+    const limitsTabBtn = `<button class="detail-tab ${activeDetailTab === 'limits' ? 'active' : ''}" onclick="showDetailTab(this,'limits')" title="Provider Limits"><span class="msym">speed</span><span class="dtab-text">Provider Limits</span></button>`;
+    const limitsPanel = `<div id="dt-limits" style="display:${activeDetailTab === 'limits' ? 'block' : 'none'};">${renderProviderLimitsCard(d)}</div>`;
+
     // The Quota tab follows the provider: the server reports whether a quota
     // handler exists for it (quotaSupported), which covers both OAuth session
     // providers and API-key providers whose balance is readable (DeepAI's daily
@@ -8769,6 +8861,7 @@
         ${quotaTabBtn}
         <button class="detail-tab ${activeDetailTab === 'caps' ? 'active' : ''}" onclick="showDetailTab(this,'caps')" title="Capabilities"><span class="msym">tune</span><span class="dtab-text">Capabilities</span></button>
         <button class="detail-tab ${activeDetailTab === 'models' ? 'active' : ''}" onclick="showDetailTab(this,'models')" title="Available Models (${(d.models||[]).length})"><span class="msym">neurology</span><span class="dtab-text">Available Models (${(d.models||[]).length})</span></button>
+        ${limitsTabBtn}
         ${proxyTabBtn}
       </div>
       <div id="dt-conn" style="display:${activeDetailTab === 'conn' ? 'block' : 'none'};">${connsHtml}</div>
@@ -8780,9 +8873,13 @@
         </div>
       </div>
       <div id="dt-models" style="display:${activeDetailTab === 'models' ? 'block' : 'none'};">${modelsHtml}</div>
+      ${limitsPanel}
       ${proxyPanel}`;
     loadConnectionLogs(d.connections);
     applyModelFilters();
+    // The limits card is server-backed: the render path only has the configured
+    // values from settings, so the live counters need one fetch per open.
+    if (activeDetailTab === 'limits') loadProviderLimits(d.provider, true);
   }
 
   // Per-account activity log. The request history already stores connectionId
@@ -8839,6 +8936,10 @@
     });
     const target = document.getElementById("dt-" + which);
     if (target) target.style.display = "block";
+    // The limits panel needs a server round-trip for its live counters, which
+    // only exist in memory in the engine. Fetch on open so the tab is not a
+    // dead card, and let Refresh re-read it.
+    if (which === "limits" && currentProviderId) loadProviderLimits(currentProviderId, true);
   }
 
   async function toggleAllConnections(active) {

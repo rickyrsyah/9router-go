@@ -107,3 +107,44 @@ func (h *ChatHandler) ChargeProviderTokens(provider string, tokens int, now time
 	}
 	h.getProviderLimiter().ChargeTokens(providerLimitKey(provider), tokens, now)
 }
+
+// ProviderLimitSnapshot couples a provider's configured budgets with the
+// limiter's current counters, so the dashboard can render "used / limit"
+// without re-deriving the alias-normalised bucket key. All-zero usage is the
+// honest answer for an unlimited or idle provider: no bucket is created.
+type ProviderLimitSnapshot struct {
+	MaxRpm          int `json:"maxRpm"`
+	MaxRpd          int `json:"maxRpd"`
+	MaxTokensPerDay int `json:"maxTokensPerDay"`
+	// RPM is the count inside the sliding one-minute window; RPD and
+	// TokensToday belong to the UTC day named by DayKey.
+	RPM         int    `json:"rpm"`
+	RPD         int    `json:"rpd"`
+	TokensToday int    `json:"tokensToday"`
+	DayKey      string `json:"dayKey,omitempty"`
+}
+
+// ProviderLimitSnapshot resolves the provider's limits the same way
+// CheckProviderLimit does — exact id, then canonical alias, then every
+// registered alias — and reads the live counters. Nil-safe so a dashboard
+// handler that was not wired to a chat handler still gets a zero snapshot.
+func (h *ChatHandler) ProviderLimitSnapshot(provider string) ProviderLimitSnapshot {
+	if h == nil {
+		return ProviderLimitSnapshot{}
+	}
+	limits := h.providerLimitConfig(provider)
+	snap := ProviderLimitSnapshot{
+		MaxRpm:          limits.rpm,
+		MaxRpd:          limits.rpd,
+		MaxTokensPerDay: limits.tokens,
+	}
+	if limits.rpm <= 0 && limits.rpd <= 0 && limits.tokens <= 0 {
+		return snap
+	}
+	usage := h.getProviderLimiter().Usage(providerLimitKey(provider), time.Now())
+	snap.RPM = usage.MinuteHits
+	snap.RPD = usage.DayRequests
+	snap.TokensToday = usage.DayTokens
+	snap.DayKey = usage.DayKey
+	return snap
+}

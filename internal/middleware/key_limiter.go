@@ -118,6 +118,49 @@ func (l *KeyRateLimiter) AllowSubject(keyID string, maxRpm, maxRpd, maxTokensPer
 	return true, "", 0
 }
 
+// SubjectUsage is a read-only view of one subject's counters, for dashboards
+// that show how close a limiter is to rejecting. Zero values mean "no bucket
+// yet", which is also what an unknown key reports — reading usage must never
+// create a bucket, or an unlimited provider would start accumulating state.
+type SubjectUsage struct {
+	// MinuteHits counts requests inside the sliding one-minute RPM window
+	// ending at the read time.
+	MinuteHits int
+	// DayRequests and DayTokens are the UTC-day RPD and token counters. They
+	// report zero when the bucket's day key is not the UTC day of `now`, the
+	// same rollover Allow and ChargeTokens apply before counting.
+	DayRequests int
+	DayTokens   int
+	DayKey      string
+}
+
+// Usage reports keyID's current counters without mutating them. An unknown
+// key returns the zero SubjectUsage and creates no bucket.
+func (l *KeyRateLimiter) Usage(keyID string, now time.Time) SubjectUsage {
+	if l == nil || keyID == "" {
+		return SubjectUsage{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[keyID]
+	if !ok {
+		return SubjectUsage{}
+	}
+	today := now.UTC().Format("2006-01-02")
+	usage := SubjectUsage{DayKey: b.dayKey}
+	if b.dayKey == today {
+		usage.DayRequests = b.dayCount
+		usage.DayTokens = b.dayTokens
+	}
+	cutoff := now.Add(-time.Minute)
+	for _, ts := range b.minuteHits {
+		if ts.After(cutoff) {
+			usage.MinuteHits++
+		}
+	}
+	return usage
+}
+
 // ChargeTokens records completed token usage for keyID. A nil or non-positive
 // count is ignored. The counter shares the UTC-day rollover with RPD.
 func (l *KeyRateLimiter) ChargeTokens(keyID string, tokens int, now time.Time) {

@@ -191,3 +191,69 @@ func TestComboLockRetryableIgnoresLocalDenial(t *testing.T) {
 		t.Fatalf("excludeIDs = %v, want empty for a local denial", exclude)
 	}
 }
+
+// TestProviderLimitSnapshotReportsConfiguredBudgetsAndCounters proves the
+// dashboard reads the same bucket the enforcement path fills, through an alias.
+// A snapshot built from a second limiter would always read zero, which is the
+// failure mode the single-instance wiring exists to prevent.
+func TestProviderLimitSnapshotReportsConfiguredBudgetsAndCounters(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	if err := repo.SaveSettingsData(&db.SettingsData{
+		ProviderStrategies: map[string]db.ProviderStrategy{
+			"antigravity": {MaxRpm: 2, MaxRpd: 10, MaxTokensPerDay: 100},
+		},
+	}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	h := NewChatHandler(repo)
+
+	// Limits resolve through the alias even though the snapshot is asked for
+	// the short id, mirroring a dashboard opened at /provider/ag.
+	snap := h.ProviderLimitSnapshot("ag")
+	if snap.MaxRpm != 2 || snap.MaxRpd != 10 || snap.MaxTokensPerDay != 100 {
+		t.Fatalf("snapshot budgets = %+v, want rpm=2 rpd=10 tokens=100", snap)
+	}
+	if snap.RPM != 0 || snap.RPD != 0 || snap.TokensToday != 0 {
+		t.Fatalf("idle provider snapshot = %+v, want zero counters", snap)
+	}
+
+	if ok, _, _ := h.CheckProviderLimit("antigravity"); !ok {
+		t.Fatal("first request should be allowed")
+	}
+	if ok, _, _ := h.CheckProviderLimit("ag"); !ok {
+		t.Fatal("second request should be allowed")
+	}
+	h.ChargeProviderTokens("antigravity", 40, time.Now())
+
+	snap = h.ProviderLimitSnapshot("ag")
+	if snap.RPM != 2 || snap.RPD != 2 {
+		t.Fatalf("snapshot counters = rpm:%d rpd:%d, want 2/2", snap.RPM, snap.RPD)
+	}
+	if snap.TokensToday != 40 {
+		t.Fatalf("snapshot tokens = %d, want 40", snap.TokensToday)
+	}
+	if snap.DayKey == "" {
+		t.Fatal("snapshot should report the UTC day its counters belong to")
+	}
+}
+
+// TestProviderLimitSnapshotUnlimitedCreatesNoBucket keeps the read path inert:
+// opening the dashboard for a provider without limits must not start counting.
+func TestProviderLimitSnapshotUnlimitedCreatesNoBucket(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	h := NewChatHandler(db.NewRepo(database))
+
+	snap := h.ProviderLimitSnapshot("groq")
+	if snap.MaxRpm != 0 || snap.RPM != 0 || snap.DayKey != "" {
+		t.Fatalf("unlimited snapshot = %+v, want zero value", snap)
+	}
+	// A nil handler (dashboard not wired) must not panic either.
+	var unwired *ChatHandler
+	if got := unwired.ProviderLimitSnapshot("groq"); got.MaxRpm != 0 {
+		t.Fatalf("nil handler snapshot = %+v, want zero value", got)
+	}
+}
