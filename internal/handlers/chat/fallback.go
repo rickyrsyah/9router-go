@@ -61,6 +61,10 @@ func (h *ChatHandler) handleAccountFallback(
 		// still has to mark the account: without this the lock never appears and
 		// the next pinned request repeats the same doomed call. The unpinned path
 		// below has always done this; the early return here skipped it.
+		var ue *upstreamError
+		if errors.As(err, &ue) && ue.SkipLock {
+			return err
+		}
 		h.lockConnectionOnUpstreamError(provider, model, connObj.ID, connData, err)
 		return err
 	}
@@ -133,10 +137,15 @@ func (h *ChatHandler) handleAccountFallback(
 			lastErr = err
 		}
 		var ue *upstreamError
-		if errors.As(lastErr, &ue) && providers.RetryableStatusCodes[ue.StatusCode] {
-			h.lockConnectionOnUpstreamError(provider, model, connObj.ID, connData, lastErr)
-			excludeIDs = append(excludeIDs, c.ID)
-			continue
+		if errors.As(lastErr, &ue) {
+			if ue.SkipLock {
+				break
+			}
+			if providers.RetryableStatusCodes[ue.StatusCode] {
+				h.lockConnectionOnUpstreamError(provider, model, connObj.ID, connData, lastErr)
+				excludeIDs = append(excludeIDs, c.ID)
+				continue
+			}
 		}
 		// Timeout/koneksi putus bukan berarti provider habis: akun lain mungkin
 		// masih sehat dan hanya akun ini yang menggantung. Tanpa cabang ini,
@@ -215,7 +224,7 @@ func (h *ChatHandler) lockConnectionOnUpstreamError(provider, model, connID stri
 		return 0
 	}
 	var ue *upstreamError
-	if !errors.As(err, &ue) || !providers.RetryableStatusCodes[ue.StatusCode] {
+	if !errors.As(err, &ue) || ue.SkipLock || !providers.RetryableStatusCodes[ue.StatusCode] {
 		return 0
 	}
 	errorText := extractErrorText(ue.Body)
@@ -314,6 +323,9 @@ func (h *ChatHandler) tryForwardWithConnection(
 	translateResponse bool,
 	endpoint string,
 ) error {
+	if limitErr := h.providerLimitError(provider); limitErr != nil {
+		return limitErr
+	}
 	ctx = translator.WithUsageCapture(ctx)
 	attemptStart := time.Now()
 

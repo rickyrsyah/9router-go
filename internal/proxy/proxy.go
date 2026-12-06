@@ -27,6 +27,10 @@ type UpstreamError struct {
 	RetryAfter int
 	// Header carries the upstream's HTTP response headers.
 	Header http.Header
+	// SkipLock marks a local rejection, such as a provider budget being spent.
+	// The response is still a 429, but the selected account is healthy and must
+	// not be cooled down or excluded from the rest of this request.
+	SkipLock bool
 }
 
 // retryAfterSeconds parses a Retry-After header value. Only the delta-seconds

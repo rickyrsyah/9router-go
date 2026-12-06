@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -34,8 +35,18 @@ func NewKeyRateLimiter() *KeyRateLimiter {
 // rejected, it returns allowed=false, a human-readable reason, and a
 // Retry-After duration in seconds.
 func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int, now time.Time) (allowed bool, reason string, retryAfterSec int) {
+	return l.AllowSubject(keyID, maxRpm, maxRpd, maxTokensPerDay, now, "API key")
+}
+
+// AllowSubject is Allow with a caller-supplied label in the rejection reason.
+// All three limits <= 0 means unlimited: no bucket is created and no request
+// timestamp is recorded.
+func (l *KeyRateLimiter) AllowSubject(keyID string, maxRpm, maxRpd, maxTokensPerDay int, now time.Time, subject string) (allowed bool, reason string, retryAfterSec int) {
 	if maxRpm <= 0 && maxRpd <= 0 && maxTokensPerDay <= 0 {
 		return true, "", 0
+	}
+	if subject == "" {
+		subject = "Request"
 	}
 
 	l.mu.Lock()
@@ -77,7 +88,7 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int
 		if wait < 1 {
 			wait = 1
 		}
-		return false, "API key rate limit exceeded (requests per minute).", wait
+		return false, fmt.Sprintf("%s rate limit exceeded (requests per minute).", subject), wait
 	}
 
 	if maxRpd > 0 && b.dayCount >= maxRpd {
@@ -86,7 +97,7 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int
 		if wait < 1 {
 			wait = 1
 		}
-		return false, "API key daily request limit exceeded.", wait
+		return false, fmt.Sprintf("%s daily request limit exceeded.", subject), wait
 	}
 
 	if maxTokensPerDay > 0 && b.dayTokens >= maxTokensPerDay {
@@ -95,7 +106,7 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int
 		if wait < 1 {
 			wait = 1
 		}
-		return false, "API key daily token limit exceeded.", wait
+		return false, fmt.Sprintf("%s daily token limit exceeded.", subject), wait
 	}
 
 	if maxRpm > 0 {
@@ -105,6 +116,49 @@ func (l *KeyRateLimiter) Allow(keyID string, maxRpm, maxRpd, maxTokensPerDay int
 		b.dayCount++
 	}
 	return true, "", 0
+}
+
+// SubjectUsage is a read-only view of one subject's counters, for dashboards
+// that show how close a limiter is to rejecting. Zero values mean "no bucket
+// yet", which is also what an unknown key reports — reading usage must never
+// create a bucket, or an unlimited provider would start accumulating state.
+type SubjectUsage struct {
+	// MinuteHits counts requests inside the sliding one-minute RPM window
+	// ending at the read time.
+	MinuteHits int
+	// DayRequests and DayTokens are the UTC-day RPD and token counters. They
+	// report zero when the bucket's day key is not the UTC day of `now`, the
+	// same rollover Allow and ChargeTokens apply before counting.
+	DayRequests int
+	DayTokens   int
+	DayKey      string
+}
+
+// Usage reports keyID's current counters without mutating them. An unknown
+// key returns the zero SubjectUsage and creates no bucket.
+func (l *KeyRateLimiter) Usage(keyID string, now time.Time) SubjectUsage {
+	if l == nil || keyID == "" {
+		return SubjectUsage{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[keyID]
+	if !ok {
+		return SubjectUsage{}
+	}
+	today := now.UTC().Format("2006-01-02")
+	usage := SubjectUsage{DayKey: b.dayKey}
+	if b.dayKey == today {
+		usage.DayRequests = b.dayCount
+		usage.DayTokens = b.dayTokens
+	}
+	cutoff := now.Add(-time.Minute)
+	for _, ts := range b.minuteHits {
+		if ts.After(cutoff) {
+			usage.MinuteHits++
+		}
+	}
+	return usage
 }
 
 // ChargeTokens records completed token usage for keyID. A nil or non-positive

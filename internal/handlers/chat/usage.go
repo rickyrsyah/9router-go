@@ -58,6 +58,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 
 	totalTokens := usage.PromptTokens + usage.CompletionTokens
 	middleware.ChargeTokens(ctx, totalTokens)
+	if h != nil {
+		h.ChargeProviderTokens(info.Provider, totalTokens, time.Now())
+	}
 	cost := pricing.EstimateCost(info.Model, usage.PromptTokens, usage.CompletionTokens)
 	metaJSON := fmt.Sprintf(`{"provider":"%s","model":"%s","connectionId":"%s"}`, info.Provider, info.Model, info.ConnectionID)
 

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -170,6 +171,9 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 		var ue *upstreamError
 		if errors.As(result, &ue) {
 			commWriter.Header().Set("Content-Type", "application/json")
+			if ue.RetryAfter > 0 {
+				commWriter.Header().Set("Retry-After", strconv.Itoa(ue.RetryAfter))
+			}
 			commWriter.WriteHeader(ue.StatusCode)
 			commWriter.Write(ue.Body)
 			return
@@ -309,6 +313,9 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 		var ue *upstreamError
 		if errors.As(result, &ue) {
 			commWriter.Header().Set("Content-Type", "application/json")
+			if ue.RetryAfter > 0 {
+				commWriter.Header().Set("Retry-After", strconv.Itoa(ue.RetryAfter))
+			}
 			commWriter.WriteHeader(ue.StatusCode)
 			commWriter.Write(ue.Body)
 			return

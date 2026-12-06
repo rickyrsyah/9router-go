@@ -519,6 +519,9 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) {
+						if ue.SkipLock {
+							break
+						}
 						if providers.RetryableStatusCodes[ue.StatusCode] {
 							h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
 						}
@@ -722,6 +725,9 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) {
+						if ue.SkipLock {
+							break
+						}
 						if providers.RetryableStatusCodes[ue.StatusCode] {
 							h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
 						}
@@ -851,7 +857,7 @@ func comboRetryAfter(retryAfter string) time.Duration {
 // connection is also appended to excludeIDs so the remaining combo models in
 // this request skip it instead of re-hitting the same quota bucket.
 func (h *ChatHandler) comboLockRetryable(excludeIDs *[]string, connID, provider, model string, ue *upstreamError) {
-	if connID == "" {
+	if connID == "" || ue == nil || ue.SkipLock {
 		return
 	}
 	currentLevel := h.Repo.GetConnectionBackoffLevel(connID)

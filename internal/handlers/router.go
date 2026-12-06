@@ -25,13 +25,16 @@ func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 	return shared.NewTokenSaverConfig(rtk, caveman, ponytail)
 }
 
-// SetupRoutes mounts all domain handlers on the provided router.
+// SetupRoutes mounts all domain handlers on the provided router and returns the
+// chat handler it built. The dashboard needs that exact instance: its provider
+// limiter is in-memory, so a second ChatHandler would report zero usage for
+// traffic the engine is actually serving.
 func SetupRoutes(r interface {
 	Get(pattern string, handlerFn http.HandlerFunc)
 	Post(pattern string, handlerFn http.HandlerFunc)
 	Delete(pattern string, handlerFn http.HandlerFunc)
 	HandleFunc(pattern string, handlerFn http.HandlerFunc)
-}, repo *db.Repo, ts *TokenSaverConfig) {
+}, repo *db.Repo, ts *TokenSaverConfig) *chat.ChatHandler {
 	chatH := chat.NewChatHandler(repo, ts)
 	mediaH := media.NewMediaHandler(repo, ts, chatH)
 	oauthH := oauth.NewOAuthHandler(repo)
@@ -227,6 +230,8 @@ func SetupRoutes(r interface {
 	// Prompt Cache Domain (Exact prompt hit/miss stats & flush)
 	r.Get("/api/cache/stats", chatH.HandleCacheStats)
 	r.Post("/api/cache/clear", chatH.HandleCacheClear)
+
+	return chatH
 }
 
 // SetupServerRouter mounts public endpoints (/health, /api/hello) and
@@ -352,6 +357,8 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 			json.MarshalWrite(w, map[string]string{"status": "ok"})
 		})
 
-		SetupRoutes(r, repo, ts)
+		// The engine's chat handler backs the Provider Limits card, so the
+		// dashboard must read the limiter this same instance enforces with.
+		dashH.SetChatHandler(SetupRoutes(r, repo, ts))
 	})
 }

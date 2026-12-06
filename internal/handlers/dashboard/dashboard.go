@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"9router/proxy/internal/db"
+	"9router/proxy/internal/handlers/chat"
 	"9router/proxy/internal/handlers/shared"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/models"
@@ -57,6 +58,19 @@ type Handler struct {
 	// probeHostsOverride: it lets a test point the probe at an httptest server
 	// without mutating the global provider registry.
 	codebuddyBaseOverride string
+
+	// chatH is the process's serving chat handler, wired by SetupServerRouter so
+	// the provider-limits endpoint reads the SAME in-memory limiter the engine
+	// enforces with. Nil (tests, unwired callers) degrades to a zero snapshot
+	// flagged live=false rather than fabricating counters.
+	chatH *chat.ChatHandler
+}
+
+// SetChatHandler wires the serving chat handler whose provider limiter backs
+// the Provider Limits card. Call it before RegisterRoutes; after that the
+// handler is read concurrently.
+func (h *Handler) SetChatHandler(ch *chat.ChatHandler) {
+	h.chatH = ch
 }
 
 // NewHandler creates a new dashboard Handler.
@@ -157,6 +171,9 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		dr.Delete("/providers/{id}/models", h.HandleRemoveModel)
 		// Live credit/quota balances per account (upstream getUsageForProvider).
 		dr.Get("/providers/{id}/quota", h.HandleProviderQuota)
+		// Configured provider-wide limits plus the live RPM/RPD/token counters
+		// the Provider Limits tab renders as "used / limit (pct%)".
+		dr.Get("/providers/{id}/limits", h.HandleProviderLimits)
 
 		// Model test (ping) — mirrors upstream POST /api/models/test and
 		// POST /api/providers/[id]/test-models.

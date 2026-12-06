@@ -5,6 +5,13 @@
 
 ### 🚀 Features & Upstream Parity
 
+**Provider Limits jadi tab sendiri + pemakaian RPM/RPD/token live:**
+- `internal/handlers/dashboard/ui/index.html` — kartu Provider Limits pindah dari bawah kartu Proxy Routing ke tab detail tersendiri, urutan Connections, Capabilities, Available Models, **Provider Limits**, Proxy Routing. Tab itu kini menampilkan pemakaian live per dimensi: permintaan dalam sliding 60 detik (RPM), permintaan hari ini (RPD), dan token hari ini, masing-masing dengan bar `used / limit (pct% used)` (warn 70%, crit 90%, tanpa bar untuk dimensi unlimited) plus keterangan reset UTC midnight. Tombol Refresh ada; input Max RPM/RPD/Tokens dan kontrak simpannya (`settings.providerStrategies`) tidak berubah.
+- `internal/handlers/dashboard/provider_limits_handler.go` (baru) — endpoint `GET /api/dashboard/providers/{id}/limits` mengembalikan `limits`, `usage`, `percent` (null untuk dimensi unlimited), `resetAt`, dan `live`. Alias di-resolve ke id kanonik (`ag` → `antigravity`).
+- `internal/handlers/router.go` — `SetupRoutes` kini mengembalikan `*chat.ChatHandler` dan `SetupServerRouter` menyalurkannya ke dashboard lewat `SetChatHandler`, jadi kartu membaca limiter in-memory yang sama yang dipakai engine. Tanpa wiring, endpoint melaporkan `live: false` dan kartu menandai counter tak tersedia alih-alih menampilkan nol palsu.
+- `internal/middleware/key_limiter.go` — snapshot read-only `Usage(keyID, now)` + `SubjectUsage`: menghitung hit dalam window menit, nol-kan counter harian saat day key basi, dan tidak pernah membuat bucket atau menambah timestamp (pembacaan dashboard bukan request).
+- `internal/handlers/chat/provider_limits.go` — `ProviderLimitSnapshot(provider)` menyatukan budget terkonfigurasi (resolusi alias sama seperti `CheckProviderLimit`) dengan counter live; nil-safe.
+
 **Provider: free-pi (`fp` / `freepi`) — port dari upstream #1049, disesuaikan + diverifikasi live:**
 - Provider baru: akun free-pi CLI diubah jadi API multi-client. Chat OpenAI biasa di `https://api.freepi.ai/v1/chat/completions` dengan Bearer JWT, plus dua header per-akun yang selalu dikirim CLI-nya: `x-session-id` (diturunkan dari identitas akun, bukan acak, supaya semua proses konvergen ke satu sesi upstream) dan `x-client-version`.
 - Auth: GitHub device flow dengan layar konsen verbatim — inference gratis dibayar iklan **dan training**; prompt/kode/file disimpan sebagai trace dan dipakai melatih model, tanpa opt-out. `initiate()` tidak menyentuh upstream sebelum konsen diterima.

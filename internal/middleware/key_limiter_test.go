@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +84,35 @@ func TestKeyRateLimiterDailyTokensAndSink(t *testing.T) {
 	lim.mu.Unlock()
 	if got != 25 {
 		t.Fatalf("token sink charged %d, want 25", got)
+	}
+}
+
+func TestAllowSubjectUnlimitedCreatesNoBucket(t *testing.T) {
+	lim := NewKeyRateLimiter()
+	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	if ok, _, _ := lim.AllowSubject("provider-x", 0, 0, 0, t0, "Provider"); !ok {
+		t.Fatal("unset limits must allow the request")
+	}
+	lim.mu.Lock()
+	_, exists := lim.buckets["provider-x"]
+	lim.mu.Unlock()
+	if exists {
+		t.Fatal("unlimited provider must not create a limiter bucket")
+	}
+}
+
+func TestAllowSubjectUsesProviderLabel(t *testing.T) {
+	lim := NewKeyRateLimiter()
+	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	if ok, _, _ := lim.AllowSubject("provider-y", 1, 0, 0, t0, "Provider"); !ok {
+		t.Fatal("first provider request should be allowed")
+	}
+	ok, reason, retry := lim.AllowSubject("provider-y", 1, 0, 0, t0.Add(time.Second), "Provider")
+	if ok || retry < 1 {
+		t.Fatalf("second provider request should be rejected, got ok=%v retry=%d", ok, retry)
+	}
+	if !strings.Contains(reason, "Provider rate limit exceeded") {
+		t.Fatalf("reason = %q, want Provider label", reason)
 	}
 }
 
@@ -174,5 +204,50 @@ func TestRequireApiKeyEnforcesDailyTokenBudget(t *testing.T) {
 	}
 	if rec2.Header().Get("Retry-After") == "" {
 		t.Fatal("expected Retry-After on token-limit 429")
+	}
+}
+
+// TestUsageSnapshotReadsWithoutRecording guards the dashboard contract: the
+// Provider Limits card must be able to read counters, and that read must never
+// become a side effect. If Usage created a bucket, an unlimited provider would
+// start accumulating state just because someone opened its page, which is
+// exactly what TestAllowSubjectUnlimitedCreatesNoBucket forbids for Allow.
+func TestUsageSnapshotReadsWithoutRecording(t *testing.T) {
+	lim := NewKeyRateLimiter()
+	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+	if got := lim.Usage("provider-x", t0); got != (SubjectUsage{}) {
+		t.Fatalf("unknown key usage = %+v, want zero value", got)
+	}
+	lim.mu.Lock()
+	_, exists := lim.buckets["provider-x"]
+	lim.mu.Unlock()
+	if exists {
+		t.Fatal("reading usage must not create a bucket")
+	}
+
+	lim.AllowSubject("provider-x", 5, 5, 100, t0, "Provider")
+	lim.AllowSubject("provider-x", 5, 5, 100, t0.Add(10*time.Second), "Provider")
+	lim.ChargeTokens("provider-x", 40, t0)
+
+	// The read itself must not count as a hit either.
+	got := lim.Usage("provider-x", t0.Add(20*time.Second))
+	want := SubjectUsage{MinuteHits: 2, DayRequests: 2, DayTokens: 40, DayKey: "2026-11-30"}
+	if got != want {
+		t.Fatalf("usage = %+v, want %+v", got, want)
+	}
+	if again := lim.Usage("provider-x", t0.Add(30*time.Second)); again.MinuteHits != 2 {
+		t.Fatalf("second read changed the RPM window: %+v", again)
+	}
+
+	// A stale day key must report zero counters, because Allow would have reset
+	// them before counting. Reporting yesterday's total would overstate usage.
+	next := lim.Usage("provider-x", t0.Add(24*time.Hour))
+	if next.DayRequests != 0 || next.DayTokens != 0 {
+		t.Fatalf("usage on the next UTC day = %+v, want zeroed daily counters", next)
+	}
+	// The sliding minute window is independent of the day rollover.
+	if next.MinuteHits != 0 {
+		t.Fatalf("minute hits after a day = %d, want 0", next.MinuteHits)
 	}
 }
