@@ -256,11 +256,16 @@ jobs:
           import json, os, re
 
           version = os.environ["VERSION"]
+          repo = os.environ["REPO"]
           notes = open("/tmp/notes.txt").read().strip()
 
           manifest = {
               "latestVersion": version,
-              "downloadUrl": "https://github.com/arewedaks/9router-go/releases/latest",
+              # Derived from the repository this workflow runs in, not hardcoded:
+              # a fork that publishes its own release must advertise its own
+              # releases page, or its dashboard would offer the ancestor's
+              # binary and the trust check would refuse every asset.
+              "downloadUrl": f"https://github.com/{repo}/releases/latest",
               "releaseNotes": notes,
           }
           with open("version.json", "w") as f:
@@ -297,3 +302,4 @@ jobs:
           git push origin "HEAD:$BRANCH"
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          REPO: ${{ github.repository }}

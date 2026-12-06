@@ -3,7 +3,7 @@
 # install.sh — one-line installer for 9router-go.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/arewedaks/9router-go/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/rickyrsyah/9router-go/main/scripts/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --version 1.8.44   # pin a version
 #   curl -fsSL .../install.sh | bash -s -- --service           # + systemd unit: auto-start on boot
 #
@@ -16,7 +16,7 @@
 #
 set -euo pipefail
 
-REPO="arewedaks/9router-go"
+REPO="rickyrsyah/9router-go"
 # The installer ships on the repository's default branch. The dashboard and this
 # script used to live on feat/go-dashboard because main was still the fork point;
 # that branch is now main, so the URL above and this ref both track it.

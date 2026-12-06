@@ -1,5 +1,5 @@
 {
   "latestVersion": "1.10.33",
-  "downloadUrl": "https://github.com/arewedaks/9router-go/releases/latest",
+  "downloadUrl": "https://github.com/rickyrsyah/9router-go/releases/latest",
   "releaseNotes": "- chore: bump version to 1.10.33 (30fe78d)\n- fix(dashboard): invalidate combo model catalog after model/combo mutations (8dae4ba)\n- chore(release): version.json -> v1.10.32 (443df36)\n\n---\nUpdate from the dashboard (sidebar button) or run `9router-go --update`."
 }
