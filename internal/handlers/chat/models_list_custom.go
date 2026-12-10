@@ -67,7 +67,14 @@ func (h *ChatHandler) appendLooseCustomModels(
 			}
 			seen[fullID] = true
 			ctxLen, maxOut := declaredTokenLimits(cm)
-			caps := providers.GetCapabilitiesDetailForModel(prefix, cm.ID)
+			// The operator's per-model capability override is stored under the
+			// provider node's storage id (that is what the dashboard editor
+			// writes), while the row is published under the node's prefix. Ask
+			// with the storage id so a pin made in the editor is what this
+			// listing reports; the prefix still names the published model. A
+			// registry provider has providerID == prefix, so this is the same
+			// call it always made.
+			caps := providers.GetCapabilitiesDetailForModel(providerID, cm.ID)
 			if caps.ContextWindow > 0 && ctxLen == 0 {
 				ctxLen = caps.ContextWindow
 			}
@@ -82,7 +89,7 @@ func (h *ChatHandler) appendLooseCustomModels(
 				Capabilities:        &caps,
 				ContextLength:       optionalTokenLimit(ctxLen),
 				MaxCompletionTokens: optionalTokenLimit(maxOut),
-				ThinkingLevels:      providers.GetThinkingLevels(prefix, cm.ID),
+				ThinkingLevels:      providers.GetThinkingLevels(providerID, cm.ID),
 				Pricing:             pricing.BuildOpenRouterPricing(prefix, cm.ID),
 			})
 		}

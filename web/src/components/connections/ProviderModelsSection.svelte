@@ -1818,6 +1818,26 @@
                   {#if tStatus && compatibleTestLatency[row.id] !== undefined}
                     <span class="text-xs text-text-muted font-mono">{compatibleTestLatency[row.id]} ms</span>
                   {/if}
+                  <!-- Capability editor for a compatible node's model. The same
+                       modal the registered grid opens: a pin made here is stored
+                       under this node's id and outranks every detection level. -->
+                  <div class="relative group/btn">
+                    <button
+                      type="button"
+                      onclick={() => {
+                        capsEditorProvider = providerId
+                        capsEditorModel = row.id
+                        showCapsEditor = true
+                      }}
+                      class="p-0.5 rounded text-text-muted hover:bg-sidebar hover:text-primary transition-colors cursor-pointer"
+                      title="Edit capabilities"
+                    >
+                      <span class="material-symbols-outlined text-sm">tune</span>
+                    </button>
+                    <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
+                      Capabilities
+                    </span>
+                  </div>
                   <!-- Enable/disable this one row. A disabled row stops being
                        published by /v1/models and disappears from the pickers,
                        which is the difference between this and Delete: the row
