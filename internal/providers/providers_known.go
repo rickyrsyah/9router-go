@@ -161,7 +161,7 @@ var KnownProviders = map[string]ProviderConfig{
 		DefaultAPIKey: "public",
 		NoAuth:        true,
 		SystemoneURL:  "https://opencode.ai/zen/v1/systemone",
-		StaticHeaders: map[string]string{"x-opencode-client": "cli", "User-Agent": "opencode/latest/2.1.4/cli"},
+		StaticHeaders: map[string]string{"x-opencode-client": "cli", "User-Agent": "opencode/latest/2.5.1/cli"},
 	},
 	// Pay-as-you-go lane (upstream open-sse/providers/registry/opencode-zen.js):
 	// a key is required, and the same key answers /chat/completions, /messages
@@ -349,9 +349,10 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 	},
 	"opencode-go": {
-		BaseURL:    "https://opencode.ai/inference/go/openai/v1/chat/completions",
-		AuthHeader: "Authorization",
-		AuthScheme: "bearer",
+		BaseURL:      "https://opencode.ai/inference/go/openai/v1/chat/completions",
+		AuthHeader:   "Authorization",
+		AuthScheme:   "bearer",
+		SystemoneURL: "https://opencode.ai/inference/go/systemone/v1/systemone",
 	},
 	"venice": {
 		BaseURL:        "https://api.venice.ai/api/v1/chat/completions",
@@ -549,6 +550,22 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		// No StaticHeaders: see "cline" above.
+	},
+	// MegaSeek (https://megaseek.dev/docs) is an OpenAI-compatible service
+	// that reports the plan's daily token quota in response headers on the
+	// normal chat call, daily-quota 429s included (issue #2137). The names
+	// are the documented preset; an operator can override them per
+	// connection with providerSpecificData.quotaHeaders.
+	"megaseek": {
+		BaseURL:    "https://api.megaseek.dev/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		QuotaHeaders: HeaderQuotaNames{
+			Limit:     "x-quota-limit",
+			Used:      "x-quota-used",
+			Remaining: "x-quota-remaining",
+			Reset:     "x-quota-reset",
+		},
 	},
 	"perplexity-agent": {
 		BaseURL:    "https://api.perplexity.ai/v1/responses",
@@ -765,12 +782,13 @@ var KnownProviders = map[string]ProviderConfig{
 		FetchMethod: "GET",
 	},
 	"firecrawl": {
-		// Firecrawl serves .dev, not .com; upstream hits
-		// https://api.firecrawl.dev/v1/scrape (registry/firecrawl.js:20).
-		BaseURL:    "https://api.firecrawl.dev/v1",
+		// Firecrawl serves .dev, not .com; upstream migrated the scrape call to
+		// v2 (decolua/9router e3b0ec5f, registry/firecrawl.js:20). v1 is gone —
+		// https://api.firecrawl.dev/v2/scrape.
+		BaseURL:    "https://api.firecrawl.dev/v2",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
-		FetchURL:   "https://api.firecrawl.dev/v1/scrape",
+		FetchURL:   "https://api.firecrawl.dev/v2/scrape",
 	},
 	"freebuff": {
 		BaseURL:    "https://www.codebuff.com/api/v1/chat/completions",
@@ -1116,6 +1134,16 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL:    "agy-acp://acp/stdio",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
+	},
+	// opencode-acp: no HTTP endpoint — the executor spawns the official
+	// OpenCode CLI and speaks ACP over stdio. Kept separate from opencode,
+	// opencode-go and opencode-zen (HTTP).
+	"opencode-acp": {
+		BaseURL:    "opencode-acp://acp/stdio",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		// The CLI carries its own session; the gateway needs no key.
+		NoAuth: true,
 	},
 	"kilo-gateway": {
 		BaseURL:    "https://api.kilo.ai/api/gateway/chat/completions",

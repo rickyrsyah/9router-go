@@ -104,7 +104,11 @@ var modelCapabilities = map[string]Capabilities{
 	"claude-sonnet-5-thinking":         {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-sonnet-5-agentic":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-sonnet-5-thinking-agentic": {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	"gpt-image-1":                      {ImageOutput: true},
+	// Upstream MODEL_CAPABILITIES declares tools:false for this image model
+	// (open-sse/providers/capabilities.js): an image endpoint takes no
+	// function declarations, and the plain-bool merge cannot publish an
+	// omitted false once the default flows through.
+	"gpt-image-1": {ImageOutput: true, Tools: false},
 	// Agnes AI (apihub.agnes-ai.com). Both ids take text AND image URLs, so
 	// without these rows every Agnes request resolved through
 	// DefaultCapabilities (vision:false) and the image blocks were stripped
@@ -165,6 +169,13 @@ var modelCapabilities = map[string]Capabilities{
 	"muse-spark-1.2-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	"muse-spark-1.3-contributor-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	"muse-spark-1.3":                  {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ForcedToolChoice: new(false), ContextWindow: 1048576, MaxOutput: 131072},
+	// Muse Ember / Wonder carry the same 1M context as Muse Spark; limits
+	// are the OpenCode feeds' own (zen/v1/models and zen/go/v1/models
+	// limit.context/output, probed live 2026-12-10). Without a row they
+	// fell to the 128000/4096 floor while being routed to 1M models.
+	"muse-ember-1.1-free": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 270000},
+	"muse-ember-1.0":      {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 270000},
+	"muse-wonder-1.0":     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1048576, MaxOutput: 131072},
 	// OpenCode Free Union Alpha — multimodal, 262K context, 131K output.
 	"union-alpha": {Vision: true, Tools: true, ContextWindow: 262144, MaxOutput: 131072},
 	// OpenCode Free ids newer than the tables above (upstream #2690): without
@@ -273,6 +284,30 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// ignores: thinking.type:disabled still streamed reasoning. Limits repeat
 	// the family pattern deliberately: the synced catalog carries no opencode
 	// limit delta for this id, so 1M/131k is what the lane already published.
+	// opencode-acp serves the OpenCode CLI's own free roster over ACP. The
+	// windows come from models.dev's per-gateway `opencode` entry and the
+	// zen feed's limit.context/limit.output, probed live 2026-12-10; the two
+	// agree. Only ContextWindow/MaxOutput are pinned, so the thinking
+	// resolution stays on the shared family rules (the thinking_levels.json
+	// fixture pins it).
+	//
+	// The free lane's window for the same ids is smaller than the pattern
+	// table's guess for some of them (big-pickle is 200k, not 1M), so the
+	// rows are per id rather than inherited.
+	"opencode-acp": {
+		"big-pickle":                  {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"deepseek-v4.1-flash-free":    {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"flint-v1.1-free":             {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
+		"hy4-flash-free":              {Tools: true, ContextWindow: 1048576, MaxOutput: 65536},
+		"iceman-free":                 {Tools: true, ContextWindow: 262144, MaxOutput: 131072},
+		"mimo-v2.6-flash-free":        {Tools: true, ContextWindow: 200000, MaxOutput: 32000},
+		"muse-ember-1.1-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 270000},
+		"nemotron-3.5-lightning-free": {Tools: true, ContextWindow: 262144, MaxOutput: 262144},
+		"nemotron-3.5-super-vl-free":  {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+		"seaglass-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+		"subq-savant-1.4-free":        {Tools: true, ContextWindow: 4194304, MaxOutput: 4194304},
+		"tidepool-alpha-free":         {Tools: true, ContextWindow: 1048576, MaxOutput: 131072},
+	},
 	"opencode": {
 		"mimo-v2.6-flash-free": {Vision: true, AudioInput: true, VideoInput: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(true), ContextWindow: 1048576, MaxOutput: 131072},
 		// The free lane's deepseek-v4.1-flash rejects prompts above ~330k tokens
@@ -309,7 +344,11 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"nvidia/riva-translate-4b-instruct-v2":          {ContextWindow: 128000, MaxOutput: 4096},
 		"meta/llama-3.3-70b-instruct":                   {Tools: true, ContextWindow: 128000, MaxOutput: 4096},
 		"minimaxai/minimax-m2.7":                        {Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 200000, MaxOutput: 131072},
-		"minimaxai/minimax-m3":                          {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 131072},
+		// NIM 422s ("input rejected by content safety screening") on MiniMax's
+		// native `thinking` object; without this entry the global *minimax*
+		// pattern sends it. Upstream decolua/9router a7cbf256.
+		"minimaxai/minimax-m3.1-flash": {Vision: true, Tools: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 262144, MaxOutput: 131072},
+		"minimaxai/minimax-m3":         {Vision: true, Reasoning: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 131072},
 		// upstream decolua/9router#4544 (merged 0f7f6e72): NIM serves
 		// z-ai/glm-5.2 with a 1M window, matching the *glm-5.2* pattern the
 		// sibling lanes resolve.
@@ -332,6 +371,7 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"gpt-6-luna":    codexGpt56Caps(272000),
 		"gpt-6.1-sol":   codexGpt56Caps(272000),
 		"gpt-6.2-astra": codexGpt56Caps(272000),
+		"gpt-6.3-astra": codexGpt56Caps(272000),
 		"gpt-6.2-sol":   codexGpt56Caps(272000),
 		// codex-rs/models-manager/models.json: gpt-6.1-terra carries a 500k
 		// window on Codex (the API model is 1.05M; Codex caps the default
@@ -340,6 +380,7 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"gpt-6-astra[1m]":        codexGpt56Caps(codexExtendedContextWindow),
 		"gpt-6-sol[1m]":          codexGpt56Caps(codexExtendedContextWindow),
 		"gpt-6.2-astra[1m]":      codexGpt56Caps(codexExtendedContextWindow),
+		"gpt-6.3-astra[1m]":      codexGpt56Caps(codexExtendedContextWindow),
 		"gpt-6.2-sol[1m]":        codexGpt56Caps(codexExtendedContextWindow),
 		"gpt-6-luna[1m]":         codexGpt56Caps(codexExtendedContextWindow),
 		"gpt-5.6-sol":            codexGpt56Caps(372000),
@@ -727,7 +768,7 @@ func init() {
 	providerCapabilities["zcode"] = map[string]Capabilities{
 		"glm-5.3":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
 		"glm-5.3-flash": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
-		"glm-5.4":       {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
+		"glm-5.4":       {Vision: true, VideoInput: true, PDF: true, Reasoning: true, Tools: true, ThinkingFormat: "zai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 131072},
 	}
 	// DaoXE (daoxe) — OpenAI-compatible free tier
 	providerCapabilities["daoxe"] = map[string]Capabilities{
