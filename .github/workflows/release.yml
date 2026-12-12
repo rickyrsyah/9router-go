@@ -236,6 +236,11 @@ jobs:
             NOTES="$LOG"
           fi
           if [ "${{ needs.channel.outputs.prerelease }}" = "true" ]; then
+            if [ "$GITHUB_REPOSITORY" = "luqman-v1/9router-go" ]; then
+              INSTALL_HINT="$(printf '> ```sh\n> docker pull %s:%s\n> ```' "$REGISTRY_IMAGE" "${GITHUB_REF_NAME#v}")"
+            else
+              INSTALL_HINT="> Download the matching binary from this fork's release assets below."
+            fi
             # The banner is the first thing a reader sees on the release page,
             # so it states the two things that actually differ from a stable
             # release: it is not on `latest`, and the updater will not offer it
@@ -251,9 +256,7 @@ jobs:
           > will not offer it to an install running a stable release. Track it
           > explicitly:
           >
-          > \`\`\`sh
-          > docker pull ${REGISTRY_IMAGE}:${GITHUB_REF_NAME#v}
-          > \`\`\`
+          $INSTALL_HINT
           >
           > Issues found here are still worth reporting — but check the stable
           > release first, because experimental breakage is usually already
@@ -304,6 +307,8 @@ jobs:
 
   docker:
     name: Build and push Docker image
+    # Forks publish binaries without upstream registry credentials or ownership.
+    if: ${{ github.repository == 'luqman-v1/9router-go' }}
     needs: channel
     runs-on: ubuntu-latest
     environment: prod
@@ -353,6 +358,8 @@ jobs:
   # watching the run list.
   notify:
     name: Notify Telegram
+    # The Telegram group and companion repositories belong to upstream.
+    if: ${{ github.repository == 'luqman-v1/9router-go' }}
     needs: [binaries, docker]
     runs-on: ubuntu-latest
     continue-on-error: true
