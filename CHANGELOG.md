@@ -1,5 +1,261 @@
 # Changelog
 
+## [v1.9.20-exp.1] - 2026-12-17
+
+### feat(providers): Atlara BYOK provider
+
+- Atlara (`atlara`, https://atlara.ai) joins the API-key providers: one bearer key reaches open models (DeepSeek, GLM, Qwen) plus Claude, GPT and Gemini over the OpenAI-compatible Chat Completions endpoint (`https://api.atlara.ai/v1/chat/completions`), with live catalogue discovery via `GET https://api.atlara.ai/v1/models` (keyed).
+
+### feat(opencode): add OpenCode Console device-code sign-in
+
+- Upstream parity decolua/9router@3fd1242: OpenCode Go and Zen now share one OpenCode Console device-code sign-in. Both providers keep API-key auth and gain an OAuth auth mode, so the dashboard offers the Console sign-in beside the API-key form and the notice text says so.
+- The device grant runs against `https://opencode.ai/console/auth/device/code` and `/auth/device/token` as JSON with the CLI's user agent and `supports_org_scope`; the approved answer stores the token pair, the member email/id and the resolved org scope on the connection.
+- The dashboard connection test proves a Console sign-in against the Console member endpoint, so it costs no inference quota.
+- Console refresh is the shared JSON refresh grant (the same token URL, `grant_type: refresh_token`); a `400 invalid_grant` answer reads as grant-dead through the existing classifier, so a rejected sign-in stops being re-spent. Upstream deletes the credential outright; this gateway parks it through the shared lane, the same treatment minimax-code and xAI grants get.
+- Verified red on base (`deviceSupported("opencode-go") = false`, the registry modes absent, and a probe that never reaches the Console) and green on branch.
+
+### feat(chatgpt): publish gpt-6.3-astra on the plan lane
+
+Upstream parity: decolua/9router@467e8ed7 (v0.6.2).
+
+- The ChatGPT plan provider's static list gained `gpt-6.3-astra` ahead of `gpt-6.2-sol`; the plan entry stopped at 6.2, so the id never reached `/v1/models` or the picker even though the executor would serve it.
+- The plan caps table gains the id's row (`codexGpt56Caps(272000)`, the family window every sibling plan id uses), so the id resolves its declared window instead of the generic `*gpt-6*` pattern's 1050000. No `[1m]` variant — the plan lane carries base ids only.
+- Verified red on base (the plan catalog assertion) and green on branch; `bun test src/lib/models` 36 pass.
+
+### feat(antigravity): run long-decode continuation hops on streaming requests
+
+Upstream parity: decolua/9router@109e4816.
+
+- A Hydrogen stream that still holds `max_output_tokens` budget ends hop 1 with `finishReason: CONTINUATION` and a `continuationToken`. The gateway now re-sends the identical request with that token inside the Cloud Code envelope, joins every hop's parts into one model turn, hides the intermediate finish so the client's turn stays open, and offsets each hop's `usageMetadata` by the totals of the hops before it.
+- The hop loop previously ran only on the JSON path, so a streamed long-decode answer ended at hop 1: the `CONTINUATION` finish was folded to the client's `stop` and the client saw a silently truncated answer carrying only hop 1's parts and usage.
+- A continuation hop that fails, aborts, or reaches the hop cap closes the turn as a truncated `MAX_TOKENS` carrying the summed usage, so a truncated answer never reads as a finished one.
+- The next hop is rebuilt by the same translator and envelope builder that produced hop 1, so every lane transform is applied again; the token rides inside `request.continuationToken` (top level for a plain Gemini body) and never reaches the client.
+
+### Keep Windows app logs writable through rotation
+
+- Allow log rotation while the Windows append writer is open. Continue writing to the archive after a failed reopen and retry before pruning it.
+- Avoid overwriting archives with repeated timestamps. Tests cover collisions, concurrent reopen and close, failed reopen and long Windows paths.
+
+### Isolate offline provider fixtures
+
+- Exclude seeded accounts from chat fallback and private-gateway tests. Route ElevenLabs voices and Qoder catalog checks to local fixtures.
+- Check Gemini 400 responses without deleting existing dump files or symlinks. Skip the symlink case only when Windows reports a missing symlink privilege. Fail on other probe errors. When Windows has no `/tmp`, verify the 400 leaves it absent instead of creating a shared directory for the test.
+
+### fix(catalog): retire Claude Fable 5.1 from the GitHub Copilot and OpenCode Zen catalogs
+
+Upstream parity: decolua/9router@12e7930e.
+
+- Fable 5.2 replaces 5.1 as the flagship, so upstream stopped advertising 5.1 in the claude, GitHub Copilot and OpenCode Zen catalogs while keeping the capability and pricing rows so an existing config still translates and bills $10/$50.
+- This fork's Go catalogs had already dropped the id, but the dashboard still listed it in the `gh`, `ocz` and `commandcode-goat` blocks, the Go commandcode catalog still carried it, and the thinking-levels fixture (test map + testdata json) mirrored the stale rows — all now match upstream.
+- The sumopod lane keeps serving the model: that gateway's own live `/v1/models` catalog still lists it, so the row stays everywhere and the new test pins it in both directions.
+- Verified red on base (six assertions: commandcode catalog, three dashboard blocks, two fixture lanes) and green on branch; `bun test src/lib/models` 36 pass; golangci-lint 0 issues.
+
+### feat(opendesign): add device sign-in returning the control key
+
+Upstream parity: decolua/9router@d64241e6.
+
+- New device-code flow for `opendesign` (`internal/handlers/oauth/device_opendesign.go`) beside the existing device handlers: `POST /cli/device-authorizations`, then poll `.../token` with the short-lived `deviceSecret` kept server-side in the start session. The token answer's runtime key is read under every name the vendor's own clients use (`runtimeKey`, `apiKey`, `api_key`, `access_token`, `accessToken`), so a rename cannot strand a completed sign-in.
+- The control key (`vela_ctrl_…`) rides no model request: the poll saves it in `providerSpecificData.controlKey`, which is exactly what the existing `usage_opendesign.go` reader already consumes (no reader change), and the existing sanitizer keeps it out of provider API responses. The workspace is pinned from `/workspaces/current` then `/workspaces`, keeping the reader's refuse-to-guess rule when the key sees several workspaces.
+- Contract preserved: transient `502/503/504/520-524` retried in place (3 attempts, `500ms × n` backoff), `expired`/`canceled`/`cancelled`/`denied`/`rejected` (plus 401/404/410) end the flow, a network failure mid-poll reads as `authorization_pending`, and every request carries `User-Agent: open-design-cli/1.0.0` with a 20s per-attempt timeout.
+- The connections modal gains a "Sign in with OpenDesign" action in the `isOpenDesign` branch that runs the flow, shows the activation URL and user code, and reports the created connection; the manual control-key field stays as the fallback and Save is blocked after a sign-in so no duplicate row is created.
+- httptest coverage for the start/poll state machine: pending → authorized under each runtime-key name, every terminal ending, the transient retry ladder with backoff, network failure as pending, the UA, workspace resolution including the multi-workspace refusal, and an end-to-end handler test reading the saved row back from SQLite. Verified red on base and green on branch.
+
+### feat(apikeys): surface and edit a key note from the dashboard
+
+- The server already stored and served a key's note, but the web client had no `note` field, the keys table showed no note and offered no edit, and the database export/import dropped it — so a note could only be written through the policy API and was lost on every backup restore.
+- `GET /api/keys` now feeds a note the dashboard renders under the key it annotates, and a new "Edit API Key" dialog edits the name and note (with a character counter) through the existing `PUT /api/keys/{id}` policy path — no new route.
+- `POST /api/keys/import` accepts a `note` and the database export/restore round-trips it, so a key moved between instances keeps its annotation. An oversized note on import is a 400 like the name.
+- The key bounds are aligned with upstream (name ≤ 100, note ≤ 500) on both the update and import paths; over-long input is still rejected with 400 rather than truncated.
+- Verified red on base (three lines: the import response, the list and a replay all reporting an empty note, plus an oversized import answering 201) and green on branch; gofmt, go build, the internal/db and internal/handlers/dashboard suites, `bun test src scripts` (1222 pass), the svelte-check ratchet and `bun run build` all pass.
+
+### feat(gemini-web): publish the image composer model
+
+Upstream parity: decolua/9router@5f925cf9.
+
+- The gemini-web registry declares `gemini-image` (kind image, params n/size); the lane carried only chat ids, so the image composer was unreachable.
+- The id is published, classified `image` (chat lists skip it), and pinned with the web-surface capability override the lane already maintains: vision input, image output, tools, the shared 1048576 window — provider-scoped so the web surface's numbers win over the generic `*gemini*image*` pattern.
+- The lane test's gemini-level thinking expectation stops at image-kind models (an image model takes no reasoning level — the carve-out is named in the test).
+- Verified red on base (the lane contract test fails when the id is published without the override row — the §3.E gate working as intended) and green on branch.
+
+### feat(ollama-local): publish the local System One ids
+
+Upstream parity: decolua/9router@5f925cf9.
+
+- The ollama-local registry serves `clef` and `clef-flash` as kind systemone; this lane carried only the phonon TTS and embedding ids, so the local System One models were unreachable.
+- Both ids are classified `systemone` (the classification the Cloudflare lane already uses for its clef family), so `/v1/models` lists them and the chat pickers skip them.
+- Upstream publishes no window for either id, so the floor resolution stands — no invented number (§3.E).
+- Verified red on base (catalog + kind assertions) and green on branch.
+
+### feat(deeprelay): publish the chat ids upstream seeds
+
+Upstream parity: decolua/9router@db83e88b.
+
+- DeepRelay's live catalogue is chat, embedding, image and video on one lane; only the chat-capable ids are seeded. This catalog carried 5 of upstream's 17 chat ids, so a DeepRelay connection could neither list nor route the rest.
+- Adds kimi-k3.1-pro, glm-5.3-flash, glm-5.2, qwen3.8-max, qwen3.8-flash, qwen3.7-max, qwen3.7-plus, qwen3.5-9b, minimax-m3.1-flash, muse-spark-open-816b-a42b, muse-glimmer-30b and gpt-oss-120b to the deeprelay catalog with upstream's spellings. Windows resolve through the existing family patterns; muse-glimmer-30b has no row anywhere and lands on the 128000/4096 floor.
+- Verified red on base (one "catalog is missing" line per id) and green on branch; gofmt, go vet, the full internal/providers suite including the web catalog parity gate, and all six CROSS_TARGETS pass.
+
+### feat(nvidia): publish the seven chat ids upstream serves
+
+Upstream parity: decolua/9router@5f925cf9.
+
+- The NVIDIA NIM lane publishes the seven chat ids upstream lists on its registry — `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3.5-bolt-e4b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `poolside/laguna-xs-2.1`, `meta/llama-guard-4-12b`, `nvidia/riva-translate-4b-instruct-v2`, `meta/llama-3.3-70b-instruct` — so they appear in `GET /v1/models` and in the dashboard model picker instead of being unroutable and unlisted.
+- `ProviderModels["nvidia"]` holds the ids with upstream's exact spellings and the `web/src/lib/models.ts` "nvidia" block lists them, which is what the dashboard catalog parity gate requires; the capability rows already carried the windows (128000/8192 for the three nemotrons, 200000/32000 for laguna-xs, 128000/4096 for the rest), so nothing re-resolves.
+- Verified red on `origin/main` for all seven ids and green on the branch with `go test ./internal/providers/`, plus `bun test src/lib/models` and the web catalog parity gate.
+
+### feat(kiro): publish the claude-opus-5.5 family upstream serves
+
+Upstream parity: decolua/9router@5f925cf9.
+
+- The `kiro` and `kr` catalogs publish the four Opus 5.5 ids upstream serves — `claude-opus-5.5`, `claude-opus-5.5-thinking`, `claude-opus-5.5-agentic`, `claude-opus-5.5-thinking-agentic`. Both lanes stopped at `claude-opus-5`, so a Kiro request for any of them was refused as an unknown model and `/v1/models` never listed them.
+- Each id resolves to the exact caps row in `internal/providers/caps_tables.go`: 1M context, 128K max output, `claude-adaptive` thinking, and the `thinkingCanDisable:false` / `forcedToolChoice:false` flags ported from upstream `f3e1f716`. The pattern row `*claude*opus-5*` is what keeps them off the generic `*claude*opus*` budget row, which declares no window and would otherwise publish the 128000/4096 floor.
+- The dashboard's `kr` block carried only the dashed `claude-opus-5-5` row the gateway does not serve; it now carries the upstream dotted spellings and the three variants, so the dashboard and `/v1/models` agree.
+- Verified red on `origin/main` (the four ids absent from both kiro lanes) and green on the branch, plus the full `internal/providers` suite — which includes the dashboard catalog parity gate — and `bun test src/lib/models`.
+
+### feat(xiaomi-mimo): publish the v2.6 dual-route family
+
+Upstream parity: decolua/9router@5f925cf9.
+
+- The xiaomi-mimo registry serves mimo-v2.6-pro / mimo-v2.6-flash / mimo-v2.6-pro-ultraspeed (upstreamModelId `xiaomi/mimo-v2.6-*`); this gateway's catalog stopped at the v2.5 family, so the dual-route models could not be selected or routed.
+- All three ids resolve 1048576/131072 through the shared `*mimo*v2.6*` pattern row; the test asserts the resolved value per §3.E.
+- Verified red on base (three "catalog does not publish" lines) and green on branch; the providers suite including the web catalog parity gate passes.
+
+### fix(claude): keep CC native tool names unsuffixed when cloaking
+
+Upstream parity: decolua/9router@82d298f2.
+
+- A client tool already named like a Claude Code native tool (`Bash`, `Read`, `Edit`, ...) keeps its own name on an OAuth-cloaked Claude request instead of gaining the `_ide` suffix, and the decoy repeating that name is dropped so `tools[]` carries no duplicate name.
+- The response lane no longer reads such a name as an injected decoy: a `tool_use` the model answers in a client-declared native name reaches the client intact instead of being rewritten into `[Tool Bash is unavailable]` with its `name`, `id` and `input` deleted. Decoys the client does not declare still surface as unavailable.
+- Verified red on `origin/main` for the response half and green on the branch, plus the full `internal/handlers/chat` and `-tags=integration ./internal/integration/` suites.
+
+### fix(antigravity): strip the remaining agent-fingerprint prompt rows
+
+Upstream parity: decolua/9router@46acf3c6 ("fix(antigravity): strip agent fingerprints and drop empty system parts").
+
+- The whole-line agent-fingerprint rows (Claude Code bullets, the interactive-agent and Codex CLI and ZCode identity lines, the authorized-security-testing disclaimer, the dual-use and pasted-content spellings) now anchor per line like upstream's `/gm` rows, so a fingerprint on any line of the system prompt is excised with its line break instead of surviving as a blank line. The Codex whole-line row also takes upstream's optional `\.?`, and the disclaimer row the earlier port skipped is ported, superseding the local contract that kept it.
+- Verified red on base (fingerprint lines, their trailing line content, and a leftover blank line all survived) and green on branch with `TestStripCompetitivePrompts_StripsAgentFingerprintWholeLines` across `\n` and `\r\n`; `go test ./internal/translator/ -count=1` and `go test ./internal/handlers/chat/ -count=1` pass, and `go test ./internal/proxy/ -count=1` shows only the pre-existing environmental `TestOpenCodeProjectIDForDir` failure (reproduced on a pristine origin/main worktree).
+
+### feat(claude): route compaction turns to a separate compact model
+
+Upstream parity: decolua/9router@ad5ba898.
+
+- Claude Code marks its compaction turns (`x-claude-code-compaction: auto|manual|reactive`, request-class `compaction`) and names the model for those turns in `x-9router-compact-model`, sent through `ANTHROPIC_CUSTOM_HEADERS`. The gateway now re-routes only those marked turns to the configured compact model; every other turn is unchanged, and an unconfigured or unmarked header changes nothing.
+- The compact model may be set per client from the CLI-tools page (new Compact Model field) or via `POST /api/cli-tools/claude-settings` (`compactModel`). The write lands as the `ANTHROPIC_CUSTOM_HEADERS` header line plus `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` and `precomputeCompactionEnabled=false`, keeps any hand-written header line, records what those values displaced, and restores them when the field is cleared or the client is reset. An unusable model is refused with `400 Invalid compact model`.
+- Key access is checked on both the request's own model and the compact target before dispatch, and the header is stripped from the request before it can reach a provider.
+- Verified red on base (`undefined: claudeCompactModel` in `internal/handlers/chat`; the settings tests fail on pristine `origin/main` with nothing written) and green on branch: `go test ./internal/handlers/chat/ ./internal/handlers/media/ ./internal/clientconfig/ -count=1` and `go test -tags=integration ./internal/integration/ -count=1` (two failures in those packages — `TestHandleChatCompletionsOpenCodeACP*`, `TestTargetPrivate_RespectsAllowPrivateNetworking` — reproduce identically on pristine `origin/main` and are environmental), `gofmt -l internal/handlers/chat/ internal/handlers/media/` clean, `bunx oxlint --deny-warnings src/components/cli-tools/CliToolConfigForm.svelte` clean.
+
+### fix(kiro): send the shared IDE identity from the catalog and usage callers
+
+Upstream parity: decolua/9router@ada236da.
+
+- The live model catalog identified itself as `KiroIDE-0.10.32` and the usage/quota reads sent `aws-sdk-js/1.0.0 KiroIDE` with no version at all, so Kiro's client-version gate answered "This version of Kiro is no longer supported" (upstream #5613) where upstream succeeded.
+- Both callers now build their identity from the shared `internal/proxy/kiroidentity` builder the refresh path already uses: `KiroIDE-1.4.154` with the runtime SDK client naming (`codewhispererruntime/N,E`), applied to every usage attempt.
+- The machine id stays a sha256 of the account seed, so no raw credential reaches a header.
+- Verified red on base (stale identity in the request headers) and green with `TestFetchKiroLiveCatalogSendsSharedIDEIdentity` + `TestFetchKiroUsageSendsSharedIDEIdentity`; the chat, dashboard and integration suites pass.
+
+### feat(tokensaver): custom prompt presets with example conversation pairs
+
+- Upstream parity for decolua/9router@a7a2848f: named custom-prompt presets whose example user/assistant pairs are prepended ahead of the original messages on the Claude messages[], Responses input[] and OpenAI Chat messages[] lanes.
+- Storage rides the existing settings mechanism (`systemPromptPresets`: the active preset's name plus presets of name/system/pairs); the active preset's system text becomes the injected prefix, and a legacy prefix edit lands in the active preset so both edit surfaces stay in step.
+- Injection fails open: every refusal hands the request body back unchanged. A preset that carries no pairs behaves exactly like the previous single custom prompt.
+- Verified with `go test ./internal/tokensaver/ ./internal/handlers/chat/ -count=1` green on the branch and red on a pristine origin/main worktree, plus gofmt and golangci-lint clean.
+
+### fix(tts): route OpenRouter speech through the /audio/speech endpoint
+
+Upstream parity: decolua/9router@689b2138.
+
+- OpenRouter rejects speech models sent to Chat Completions and points callers at `/api/v1/audio/speech`; the openrouter entry now declares that TTS URL, so a speech request resolves to the speech lane with the upstream content type instead of riding the chat lane.
+- `elevenlabs/eleven-v4-turbo` and `fish-audio/drama-3` are published in the openrouter catalog and classified `tts`, so they stay out of the chat list.
+- The binary/JSON response split is unchanged — `writeTTSResponse` already maps `response_format: json` to the base64 body upstream keeps.
+- Verified red on base (TTSURL empty, both ids absent, kinds unset) and green on branch with the providers suite plus `TestMultimodalPathOpenRouterSpeech` pinning the routing decision.
+
+### fix(antigravity): rewrite the OpenClaw identity to the Antigravity sentence
+
+Upstream parity: decolua/9router@c779db2b.
+
+- The OpenClaw system line is rewritten to `You are a personal assistant running inside Antigravity.` upstream, so the forwarded system text keeps the Antigravity identity; this gateway still rewrote it to the shorter `You are a personal assistant.`.
+- One replacement string in `internal/translator/antigravity_prompt_rewrites.go`; the trigger line is unchanged.
+- Verified red on base (`TestRewriteAntigravityFingerprints/openclaw_identity`) and green on branch with the translator suite.
+
+### feat(commandcode): publish google/gemini-4-carbon and claude-fable-5-2 on the cmc lane
+
+Upstream parity: decolua/9router@60a1b365 (v0.5.119).
+
+- The Command Code registry lists `google/gemini-4-carbon` and `claude-fable-5-2` so they reach the picker, `/v1/models`, combos and the selectable lists; they existed only in the goat-lane catalog, which the plain cmc lane does not serve.
+- Both ids resolve their existing 1M / claude-adaptive rows through the shared tables; the test asserts the resolved window per lane.
+- Verified red on base (both ids absent from the cmc catalog) and green on branch.
+
+### fix(pricing): bill the Claude mythos rows, corrected cached rates and the Haiku long-context tier
+
+- Upstream parity decolua/9router@f87e3d0b2 (open-sse/providers/pricing.js, rates synced from models.dev): `claude-mythos-5-2` / `claude-mythos-5-1` / `claude-mythos-5` now have their own rows instead of falling through to the generic `claude-*` pattern row, so the mythos family bills at its published rates.
+- Cache-read prices corrected in the canonical table: the `claude-sonnet-5-5` family bills cache reads at $0.10 (was $0.20) and `claude-fable-5-1` at $0.25 (was $1.00); `claude-sonnet-5` keeps its own $0.20 row.
+- The Claude Haiku 5.5 long-context tier (>100K prompt bills every rate at 5x) landed with #2575; this change pins it with `TestClaudeHaikuLongContextTierFiveX`.
+- Verified: red on a pristine origin/main worktree (mythos rows resolved to the pattern rates, cached rates stale), then green — `go test ./internal/pricing/ ./internal/providers/`, `go test ./internal/handlers/chat/` and `gofmt -l internal/pricing/` all clean.
+
+### feat(usage): MiniMax desktop-lease connections read usage from the broker
+
+Upstream parity: decolua/9router@201e81fb.
+
+- The eligibility gate already accepted `mcode-lease` connections (connections.go), but the usage fetch never borrowed the desktop app's sign-in, so a MiniMax Code lease connection answered "Usage API not implemented" even though the handler can read the account's quota.
+- The usage route now borrows the lease token before `fetchProviderUsage` and injects it as the connection access token; the fetch-side half of upstream's two-gate fix.
+- The borrow goes through a seam over `mcodelease.GetLeaseToken`, so the dashboard path is testable without a running desktop install; a failed borrow leaves the data untouched and the existing failure wording unchanged.
+- Verified red on base (the lease borrow did not exist) and green on branch; the dashboard suite passes.
+
+### feat(cursor): publish the Grok account catalog ids
+
+Upstream parity: decolua/9router@0518d09c (v0.6.2).
+
+- The cursor account catalog lists grok-4.7/4.6/4.5/4/3 and grok-composer-2.5/2; this gateway stopped at gpt-5.3-codex, so a Cursor connection could neither list nor route any Grok model. GetUsableModels cannot refresh the list from a pod without direct Cursor egress, so the static seeds are the only source.
+- Only the catalog ids port: AgentService proxying and DPoP session refresh have no counterpart in this gateway's MITM capture path.
+- Verified red on base (one "catalog does not publish" line per id) and green on branch; the providers suite including the web catalog parity gate passes. No window is asserted for grok-3 / grok-composer-* — upstream publishes none.
+
+### fix(codex): strip tool-schema patterns using lookaround
+
+Upstream parity: decolua/9router@1eca47b4 (v0.5.131, upstream #6040).
+
+- Codex's schema engine rejects lookahead/lookbehind `pattern` constraints with a 400 on every account. The Codex dispatch strips carried only the Unicode-property-escape form, so a lookaround was not covered by the chat-lane normalization.
+- `StripCodexUnsupportedPatterns` now also drops patterns whose scan finds an unescaped `(?` group followed by `<`, `=` or `!`; a backslash skips the next byte and a character class swallows the group opener, exactly as upstream's `hasLookaround`.
+- Upstream's case table is pinned: lookahead/lookbehind/negative-lookbehind stripped; `^\(?=literal$`, `^[(?=!<]+$` and `^(?:abc|def)$` pass through.
+- Verified red on base (`pattern "^(?<!a)[a-z]+$" must be stripped`) and green on branch with the executor suite.
+
+### fix(opencode-go): omit stop for Muse Ember 1.1 Free
+
+- Upstream parity decolua/9router@0ebbb1b9: the OpenCode Go upstream answers HTTP 400 ("Responses does not support stop sequences") when a `muse-ember-1.1-free` request carries `stop`, so the field is now omitted for that model id and its reasoning-suffix form.
+- The go responses lane forwarded `stop` verbatim from a Responses-shaped client body; `normalizeMuseSparkResponsesBody` now drops it beside the lane's other per-model normalizations, covering the paid, free and zen routes. Every other opencode-go model keeps `stop` exactly as sent.
+- Verified by `TestForwardOpencodeGo_MuseEmberOmitsStop` (red on base with the upstream 400, green after); full `go test ./internal/proxy/executor/` and `gofmt -l internal/proxy/executor/` clean.
+
+### fix(tokensaver): keep the Claude identity block first on OAuth nodes
+
+Upstream parity: decolua/9router@2328ec94.
+
+- `InjectSystemPromptClaude` spliced the token-saver prompt at the insertion index derived from the last cached system block; on a single-block Claude Code prompt that index is 0, so the saver prompt became `system[0]` and the identity line moved to `system[1]`, and OAuth-backed Anthropic nodes answered Opus/Sonnet with a bare 429 (Closes #2585).
+- When the block at the insertion index starts with the Claude Code identity line, the saver prompt now inserts after it, so the identity stays at `system[0]` with its cache breakpoint. Multi-block prompts, non-Claude formats, string system bodies and OpenAI messages are unchanged.
+- Verified red on base with `TestInjectSystemPromptClaudeKeepsIdentityBlockFirst` (identity demoted to `system[1]`) and green on branch; `go test ./internal/tokensaver/`, `gofmt -l internal/tokensaver/` and `go vet ./internal/tokensaver/` clean.
+
+### fix(codex): keep queued requests failover-safe until the overload arrives
+
+- Upstream parity decolua/9router@2ea6de0d: a Codex request waiting in the provider queue no longer commits its stream on the first `keepalive` heartbeat, so a `server_is_overloaded` that arrives after the queue wait fails over to the next account as a clean 503 instead of reaching the client as an empty 200.
+- `keepalive` is held as a queue heartbeat that never spends one of the 16 bootstrap frames (a ~6s comment cadence exhausted them after a ~79s wait), `response.metadata` joins the handshake set, and the hold is bounded by a 4-minute wait; past either bound the stream is still released untouched.
+- Verified with unit tests replaying the captured wire order (keep-alive comments, `keepalive`, `response.metadata`, in-stream overload) and a 25-heartbeat queue, plus `go test ./internal/proxy/executor/`, `go test ./internal/handlers/chat/` and the integration suite.
+
+### feat(minimax-cn): publish MiniMax-M3.1-Flash on the China lane
+
+Upstream parity: decolua/9router@c3c10f05 (v0.6.2).
+
+- The China registry catalog lists MiniMax-M3.1-Flash; the `minimax-cn` lane in this gateway did not, so the dashboard picker and `/v1/models` hid a model the gateway routes.
+- Published catalog entry + dashboard `web/src/lib/models.ts` entry now mirror the `minimax` block; capability resolution is unchanged (1M window, openai thinkingFormat, asserted for both lanes in `TestMiniMaxCNCarriesM31Flash`).
+- Verified red on base (catalog assertion + web catalog parity gate) and green on branch.
+
+### fix(commandcode): send CLI version 1.96.1 in the identity header
+
+Upstream parity: decolua/9router@de47e14a (v0.6.3).
+
+- The provider registry's static identity headers move from command-code@1.88.5 to 1.96.1; the gateway still advertised 1.88.5, presenting a stale CLI identity to api.commandcode.ai.
+- `x-command-code-version` default is now 1.96.1 with the comment citing the upstream commit; the other static headers, the dynamic `x-project-slug` / `x-session-id` headers, and configured overrides are untouched.
+- Verified red on base (`x-command-code-version = "1.88.5", want "1.96.1"`) and green on branch with `TestForwardCommandcodeSendsCurrentCLIVersion`; the package suite passes.
+
+### Fixed
+- **Executor / Responses SSE usage capture**: `sseStream` (`internal/proxy/executor/openai_response.go`) now reassembles complete `data:` lines across `Read` boundaries via a bounded `sseUsageAccumulator` so large `response.completed` frames (such as Codex `/responses` turns) no longer lose real `cached_tokens` and `output_tokens` to fallback estimates. The `toolNameMap != nil` branch now also captures Chat/Responses usage and recognizes Responses terminal events (`response.completed`, `response.incomplete`, `response.done`) without emitting spurious Claude stream error frames.
+
 ## [v1.9.20-exp.1] - 2026-12-16
 
 ### feat(providers): TOTU AI BYOK provider
