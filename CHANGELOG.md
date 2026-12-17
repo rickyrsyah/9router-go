@@ -256,7 +256,7 @@ Upstream parity: decolua/9router@de47e14a (v0.6.3).
 ### Fixed
 - **Executor / Responses SSE usage capture**: `sseStream` (`internal/proxy/executor/openai_response.go`) now reassembles complete `data:` lines across `Read` boundaries via a bounded `sseUsageAccumulator` so large `response.completed` frames (such as Codex `/responses` turns) no longer lose real `cached_tokens` and `output_tokens` to fallback estimates. The `toolNameMap != nil` branch now also captures Chat/Responses usage and recognizes Responses terminal events (`response.completed`, `response.incomplete`, `response.done`) without emitting spurious Claude stream error frames.
 
-## [v1.9.20-exp.1] - 2026-12-16
+### Merged from upstream (2026-12-16)
 
 ### feat(providers): TOTU AI BYOK provider
 
