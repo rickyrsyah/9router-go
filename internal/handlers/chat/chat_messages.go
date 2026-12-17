@@ -76,6 +76,27 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceModelAccess(w, r, modelName) {
 		return
 	}
+	// A Claude Code compaction turn may name a separate compact model. Both
+	// models face the access gate before any dispatch: the request's own
+	// model passed above, its override here, so a restricted key cannot
+	// reach a model through the compaction lane it may not call directly.
+	// The header is private to the gateway, including on normal turns, so it
+	// comes off the request before anything downstream can read it. The
+	// outbound request builds its headers from the provider config and the
+	// context, never from this map, so the strip is the only guard needed.
+	compactModel := claudeCompactModel(r)
+	r.Header.Del(claudeCompactHeader)
+	if compactModel != "" {
+		if !h.enforceModelAccess(w, r, compactModel) {
+			return
+		}
+		// The context marker is the client's annotation of its own request,
+		// not part of the compact model's id (upstream strips it there too).
+		compactModel = stripModelContextMarker(compactModel)
+		log.Info("chat", "claude compaction turn routed to the compact model", "requested", reqBody.Model, "compact", compactModel)
+		modelName = compactModel
+		reqBody.Model = compactModel
+	}
 
 	// Pre-filter on raw body bytes: only decode/inspect conversation history
 	// for stalled tool loops when the request actually carries tool calls.
@@ -127,7 +148,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	if claudeNative {
 		translateResponse = false
-		body = translator.SanitizeClaudePassthrough(body, translator.ClaudeIntentionalPrefill(body))
+		body = translator.SanitizeClaudePassthroughFor(body, translator.ClaudeIntentionalPrefill(body), modelInfo.Provider, modelInfo.Model)
 		if providerCfg != nil && providerCfg.RequireClaudeToolType {
 			body = translator.DefaultClaudeToolType(body)
 		}
@@ -162,17 +183,40 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 			workingBody["stream_options"] = map[string]any{"include_usage": true}
 		}
 	}
-	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	sessionID := handlerutil.ExtractSessionID(r)
+	if sessionID == "" {
+		// Claude Code carries its session in metadata.user_id, not a header.
+		// Without it the account affinity never binds and a conversation
+		// bound upstream (free-pi) lands on a different account next turn.
+		sessionID = claudeSessionIDFromBody(body)
+	}
+	ctx := handlerutil.WithSessionID(r.Context(), sessionID)
+	// No header or metadata session: a conversation-bound target (free-pi)
+	// still needs its opening account pinned, so the body's own stable
+	// conversation identity takes the session slot. See withConversationSession.
+	ctx = withConversationSession(ctx, modelInfo, body)
 	// Same one-settings-holder install as the Chat Completions path.
 	ctx = withRequestSettingsHolder(ctx)
 	// Same end-to-end bound as the Chat Completions path.
 	ctx, cancelDeadline := WithTotalRequestDeadline(ctx, h.totalRequestTimeout(ctx))
 	defer cancelDeadline()
+	// Exclusive-lease headers: the owner identity and the generation fence
+	// ride the request, and the lease it claims is released when the request
+	// ends (spec: src/lib/exclusiveLeaseIsolation.ts).
+	ctx, leaseErr := withExclusiveLeaseRequest(ctx, r, requestKey(r))
+	if leaseErr != nil {
+		writeLeaseRefusal(w, leaseErr)
+		return
+	}
+	defer releaseExclusiveLeaseFromContext(ctx)
 	// A Messages client's own beta flags have to reach the upstream: the
 	// registry list is the gateway's choice of betas, not the caller's. Without
 	// this the Chat Completions handler carried them and this one dropped them,
 	// so a Claude Code feature behind a beta it asked for was still refused.
 	ctx = handlerutil.WithClientAnthropicBeta(ctx, r.Header.Get("anthropic-beta"))
+	// The Claude OAuth fingerprint reads the caller's UA/X-App/beta and, for a
+	// native Claude Code client, its per-request ids.
+	ctx = handlerutil.WithClientFingerprintHeaders(ctx, r.Header)
 	// X-9Router-Token-Saver: off|0|false|bypass opts the whole request out of
 	// every token saver; the flag travels on ctx to applyTokenSavers.
 	if isTokenSaverBypassValue(r.Header.Get("X-9Router-Token-Saver")) {

@@ -41,11 +41,8 @@ jobs:
           # depth-1 checkout does not have.
           fetch-depth: 0
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # Tool binaries, cached (2026-12-12): govulncheck and actionlint were
       # invoked via `go run ...@version`, which re-downloads and recompiles
@@ -292,11 +289,8 @@ jobs:
         working-directory: web
         run: bun run ratchet:svelte
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # No `go vet ./...` step here (2026-12-12): the lint job's golangci-lint
       # runs govet as part of its standard set, over the same ./... — verified
@@ -418,11 +412,8 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       - name: Build binary for E2E
         run: go build -o 9router-go ./cmd/9router-go/
@@ -469,11 +460,8 @@ jobs:
           mkdir -p web/dist
           printf '<!doctype html><title>stub</title>' > web/dist/index.html
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       - name: Test service package
         run: go test -count=1 ./internal/service/
@@ -546,14 +534,16 @@ jobs:
 
       # Stub, not a build (2026-12-12): -race needs web/dist only so the
       # embed resolves. The stub is web/public copied verbatim plus a
-      # one-line index.html — every file the tests actually request through
-      # the router (manifest, sw.js, icons, provider tiles) is a public/
-      # asset that Vite copies unchanged; the hashed bundle under
-      # dist/assets is only read by web's own compression tests, which this
-      # job never runs (it races the PR's changed packages only, and those
-      # packages' tests pass against the stub — verified locally on
-      # handlers/chat). The `test` job still builds the real SPA and runs
-      # the compression tests against it.
+      # synthetic entry document and JS bundle with .br/.gz siblings.
+      #
+      # The siblings are load-bearing on push and schedule runs, which race
+      # ./... and so DO run web's compression tests: without a bundle under
+      # dist/assets those tests fail (assetPath aborts, then every negotiated
+      # response is compared against an empty Content-Encoding), and without
+      # the pre-compressed siblings the variant tests fail. The stub content
+      # is chosen so brotli stays smaller than the original and gzip still
+      # decodes to it, which is everything the tests assert. The `test` job
+      # still builds the real SPA and runs them against the real bundle.
       #
       # One caveat by construction: a PR that changes web/*.go and is raced
       # here gets the stub dist, so compression negotiation against a real
@@ -562,15 +552,24 @@ jobs:
       # negotiation.
       - name: Stub embedded web assets
         run: |
-          mkdir -p web/dist
+          mkdir -p web/dist/assets
           cp -r web/public/. web/dist/
-          printf '<!doctype html><title>stub</title>' > web/dist/index.html
+          node -e '
+            const { brotliCompressSync, gzipSync, constants } = require("node:zlib");
+            const fs = require("node:fs");
+            const lines = [];
+            for (let i = 0; i < 400; i++) lines.push("export const value" + i + " = " + i + ";");
+            const html = "<!doctype html><title>stub</title>\n<!--" + "x".repeat(4000) + "-->\n";
+            for (const [p, text] of [["web/dist/index.html", html], ["web/dist/assets/stub.js", lines.join("\n") + "\n"]]) {
+              const raw = Buffer.from(text);
+              fs.writeFileSync(p, raw);
+              fs.writeFileSync(p + ".br", brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+              fs.writeFileSync(p + ".gz", gzipSync(raw));
+            }
+          '
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # Resolves the package list for the test step. The base ref is read from
       # the environment, never interpolated into the script — a branch name
@@ -686,11 +685,8 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # `go vet ./...` skips the suite: its files are behind the "integration"
       # build tag. Vet them explicitly so a broken suite fails here rather than
@@ -770,6 +766,10 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
+      - name: Resolve pinned Go version from go.mod
+        id: goversion
+        run: echo "go-version=$(bash scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         uses: docker/build-push-action@v7
         with:
@@ -777,8 +777,11 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: 9router-go:ci
+          build-args: |
+            GO_VERSION=${{ steps.goversion.outputs.go-version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
 
       # The image binary is -s -w stripped, but the buildinfo section survives
       # stripping, so go version -m still reports the profile it was built with.
@@ -822,11 +825,8 @@ jobs:
         with:
           bun-version: 1.4.2
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # `make cross` starts one go build per target, and Go fills the module
       # cache as it goes — so a single transient read error from the module
@@ -972,11 +972,8 @@ jobs:
         with:
           bun-version: 1.4.2
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
+      - name: Set up Go (pinned by go.mod toolchain)
+        uses: ./.github/actions/setup-go-pinned
 
       # Same transient-proxy guard as `cross`: the sweep compiles the whole
       # module per target, and a module-proxy hiccup mid-sweep must not read

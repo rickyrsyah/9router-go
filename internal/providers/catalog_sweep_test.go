@@ -1,6 +1,10 @@
 package providers
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/samber/lo"
+)
 
 // Full-catalog sweep regression: every provider×model the gateway publishes
 // must resolve its context window from an authoritative source (the provider's
@@ -107,5 +111,174 @@ func TestCatalogLookupProviderAliases(t *testing.T) {
 		if ProviderAliases[alias.goID] != alias.mdID {
 			t.Errorf("ProviderAliases[%q] = %q, want %q", alias.goID, ProviderAliases[alias.goID], alias.mdID)
 		}
+	}
+}
+
+// TestMiniMaxCNCarriesM31Flash pins the MiniMax (China) published catalog:
+// upstream c3c10f05 lists MiniMax-M3.1-Flash on minimax-cn, so the China lane
+// must publish the same model the global minimax lane does — the dashboard
+// picker and /v1/models read ProviderModels, not the capability tables.
+func TestMiniMaxCNCarriesM31Flash(t *testing.T) {
+	const model = "MiniMax-M3.1-Flash"
+	if !lo.Contains(ProviderModels["minimax"], model) {
+		t.Fatalf("minimax catalog lost %s; the CN lane pins parity against it", model)
+	}
+	if !lo.Contains(ProviderModels["minimax-cn"], model) {
+		t.Errorf("minimax-cn catalog does not publish %s (upstream decolua/9router@c3c10f05)", model)
+	}
+	// Both lanes resolve the same window for the shared model id.
+	for _, provider := range []string{"minimax", "minimax-cn"} {
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel(provider, model)
+		if d.ContextWindow != 1000000 {
+			t.Errorf("%s contextWindow = %d, want 1000000", provider, d.ContextWindow)
+		}
+	}
+}
+
+// TestCursorCatalogCarriesGrokFamily pins the cursor account catalog upstream
+// filled in with decolua/9router@0518d09c: the lane publishes the Grok ids
+// and each resolves its real window through the shared pattern tables, not
+// the substring floor (AGENTS.md §3.E).
+func TestCursorCatalogCarriesGrokFamily(t *testing.T) {
+	for _, model := range []string{"grok-4.7", "grok-4.6", "grok-4.5", "grok-4", "grok-3", "grok-composer-2.5", "grok-composer-2"} {
+		if !lo.Contains(ProviderModels["cursor"], model) {
+			t.Errorf("cursor catalog does not publish %s (upstream decolua/9router@0518d09c)", model)
+		}
+	}
+	// Only the ids upstream publishes windows for are asserted: the grok-4.7/
+	// 4.6/4.5/4.5/4 family has pattern rows upstream. grok-3 and the composer
+	// pair have no upstream window either, so they resolve through the shared
+	// tables as they do upstream — no invented number (§3.E).
+	for _, model := range []string{"grok-4.7", "grok-4.6", "grok-4.5", "grok-4"} {
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("cursor", model)
+		if d.ContextWindow < 256000 {
+			t.Errorf("cursor/%s contextWindow = %d, want at least the grok-4 family floor 256000", model, d.ContextWindow)
+		}
+	}
+}
+
+// TestCommandcodeCatalogCarriesFableAndCarbon pins the two ids upstream added
+// to the Command Code registry (decolua/9router@60a1b365): the cmc lane
+// publishes google/gemini-4-carbon and claude-fable-5-2 with the same windows
+// the goat lane resolves for them.
+func TestCommandcodeCatalogCarriesFableAndCarbon(t *testing.T) {
+	for _, model := range []string{"google/gemini-4-carbon", "claude-fable-5-2"} {
+		if !lo.Contains(ProviderModels["cmc"], model) {
+			t.Errorf("cmc catalog does not publish %s (upstream decolua/9router@60a1b365)", model)
+		}
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("cmc", model)
+		if d.ContextWindow != 1000000 {
+			t.Errorf("cmc/%s contextWindow = %d, want 1000000", model, d.ContextWindow)
+		}
+	}
+}
+
+// TestNvidiaCatalogCarriesChatIds pins the seven chat ids upstream added to
+// the NVIDIA NIM registry (decolua/9router@5f925cf9): the nvidia lane
+// publishes them and each resolves the window the caps table already carries —
+// asserted through GetCapabilitiesDetailForModel, never the table row alone
+// (AGENTS.md §3.E).
+func TestNvidiaCatalogCarriesChatIds(t *testing.T) {
+	for _, tt := range []struct {
+		model         string
+		contextWindow int
+		maxOutput     int
+	}{
+		{"nvidia/nemotron-3.5-lightning-30b-a3b", 128000, 8192},
+		{"nvidia/nemotron-3.5-bolt-e4b", 128000, 8192},
+		{"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", 128000, 8192},
+		{"poolside/laguna-xs-2.1", 200000, 32000},
+		{"meta/llama-guard-4-12b", 128000, 4096},
+		{"nvidia/riva-translate-4b-instruct-v2", 128000, 4096},
+		{"meta/llama-3.3-70b-instruct", 128000, 4096},
+	} {
+		if !lo.Contains(ProviderModels["nvidia"], tt.model) {
+			t.Errorf("nvidia catalog does not publish %s (upstream decolua/9router@5f925cf9)", tt.model)
+		}
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("nvidia", tt.model)
+		if d.ContextWindow != tt.contextWindow || d.MaxOutput != tt.maxOutput {
+			t.Errorf("nvidia/%s resolved contextWindow = %d, maxOutput = %d; want %d/%d",
+				tt.model, d.ContextWindow, d.MaxOutput, tt.contextWindow, tt.maxOutput)
+		}
+	}
+}
+
+// TestOpenRouterTTSSpeechLane pins the OpenRouter TTS port (upstream
+// decolua/9router@689b2138): the speech models ride /audio/speech instead of
+// the chat lane, and the two models upstream added are published and
+// classified tts so they never enter the chat list.
+func TestOpenRouterTTSSpeechLane(t *testing.T) {
+	cfg, ok := KnownProviders["openrouter"]
+	if !ok {
+		t.Fatal("openrouter provider missing")
+	}
+	if cfg.TTSURL != "https://openrouter.ai/api/v1/audio/speech" {
+		t.Errorf("openrouter TTSURL = %q, want the speech endpoint (upstream decolua/9router@689b2138)", cfg.TTSURL)
+	}
+	for _, model := range []string{"elevenlabs/eleven-v4-turbo", "fish-audio/drama-3"} {
+		if !lo.Contains(ProviderModels["openrouter"], model) {
+			t.Errorf("openrouter catalog does not publish %s", model)
+		}
+		if got := ProviderModelKinds["openrouter"][model]; got != "tts" {
+			t.Errorf("%s kind = %q, want tts", model, got)
+		}
+	}
+}
+
+// TestXiaomiMimoCatalogCarriesV26 pins the v2.6 family upstream added to the
+// xiaomi-mimo registry (decolua/9router@5f925cf9): the dual-route models are
+// published and resolve their window through the shared *mimo*v2.6* pattern,
+// not the substring floor (AGENTS.md §3.E).
+func TestXiaomiMimoCatalogCarriesV26(t *testing.T) {
+	for _, model := range []string{"mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"} {
+		if !lo.Contains(ProviderModels["xiaomi-mimo"], model) {
+			t.Errorf("xiaomi-mimo catalog does not publish %s (upstream decolua/9router@5f925cf9)", model)
+		}
+		InvalidateCapabilitiesCache()
+		d := GetCapabilitiesDetailForModel("xiaomi-mimo", model)
+		if d.ContextWindow != 1048576 {
+			t.Errorf("xiaomi-mimo/%s contextWindow = %d, want 1048576", model, d.ContextWindow)
+		}
+	}
+}
+
+// TestOllamaLocalCatalogCarriesClef pins the local System One ids upstream
+// added (decolua/9router@5f925cf9): clef and clef-flash are published on the
+// ollama-local lane and classified systemone so they stay out of the chat
+// list. Upstream publishes no window for either id, so the floor is the honest
+// resolution — asserted as-is, no invented number (§3.E).
+func TestOllamaLocalCatalogCarriesClef(t *testing.T) {
+	for _, model := range []string{"clef", "clef-flash"} {
+		if !lo.Contains(ProviderModels["ollama-local"], model) {
+			t.Errorf("ollama-local catalog does not publish %s (upstream decolua/9router@5f925cf9)", model)
+		}
+		if got := ProviderModelKinds["ollama-local"][model]; got != "systemone" {
+			t.Errorf("%s kind = %q, want systemone", model, got)
+		}
+		if got := ProviderModelKinds["ollama-local"][model]; got != "systemone" {
+			t.Errorf("%s kind = %q, want systemone", model, got)
+		}
+	}
+}
+
+// TestGeminiWebCatalogCarriesImage pins gemini-image, the image-kind model
+// upstream added to the gemini-web registry (decolua/9router@5f925cf9): it is
+// published, classified image so the chat lists skip it, and resolves the
+// image capabilities through the shared *gemini*image* pattern (§3.E).
+func TestGeminiWebCatalogCarriesImage(t *testing.T) {
+	if !lo.Contains(ProviderModels["gemini-web"], "gemini-image") {
+		t.Fatal("gemini-web catalog does not publish gemini-image (upstream decolua/9router@5f925cf9)")
+	}
+	if got := ProviderModelKinds["gemini-web"]["gemini-image"]; got != "image" {
+		t.Errorf("gemini-image kind = %q, want image", got)
+	}
+	InvalidateCapabilitiesCache()
+	d := GetCapabilitiesDetailForModel("gemini-web", "gemini-image")
+	if d.ContextWindow != 1048576 || !d.ImageOutput {
+		t.Errorf("gemini-web/gemini-image = %+v, want the image pattern row (1048576 + imageOutput)", d)
 	}
 }

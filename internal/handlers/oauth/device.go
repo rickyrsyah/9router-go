@@ -19,7 +19,7 @@ import (
 var deviceProviders = []string{
 	"qoder", "qoder-cn", "qoder-team", "kilocode", "grok-cli", "github", "kiro", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "muse", "minimax-code", "minimax-code-global", "nous",
-	"glm", "zcode",
+	"glm", "zcode", "workbuddy", "opendesign", "opencode-go", "opencode-zen",
 }
 
 func deviceSupported(p string) bool {
@@ -115,6 +115,8 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 		return kimiStart(ctx)
 	case "codebuddy-cn", "codebuddy-intl":
 		return codebuddyStart(ctx, provider)
+	case "workbuddy":
+		return workbuddyStart(ctx)
 	case "muse":
 		return museStart(ctx)
 	case "minimax-code", "minimax-code-global":
@@ -125,6 +127,10 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 		return glmStart(ctx)
 	case "zcode":
 		return zcodeStartContext(ctx, provider)
+	case "opendesign":
+		return openDesignStart(ctx)
+	case "opencode-go", "opencode-zen":
+		return opencodeConsoleStart(ctx)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
@@ -205,6 +211,8 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 		t, err = kimiPoll(ctx, session, code)
 	case "codebuddy-cn", "codebuddy-intl":
 		t, err = codebuddyPoll(ctx, provider, code)
+	case "workbuddy":
+		t, err = workbuddyPoll(ctx, code)
 	case "muse":
 		t, err = musePoll(ctx, code)
 	case "minimax-code", "minimax-code-global":
@@ -215,6 +223,10 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 		t, err = glmPoll(ctx, session, code)
 	case "zcode":
 		t, err = zcodePollContext(ctx, provider, code, session)
+	case "opendesign":
+		t, err = openDesignPoll(ctx, session, code)
+	case "opencode-go", "opencode-zen":
+		t, err = opencodeConsolePoll(ctx, code)
 	default:
 		return t, "error", "unsupported provider"
 	}
@@ -248,9 +260,11 @@ func (h *OAuthHandler) saveDeviceConnection(ctx context.Context, provider string
 	name := connectionDisplayName(provider, t.name, email, map[string]string{
 		"qoder": "Qoder", "qoder-cn": "Qoder CN", "qoder-team": "Qoder Teams", "kilocode": "KiloCode", "grok-cli": "Grok CLI",
 		"github": "GitHub", "kiro": "Kiro", "kimi": "Kimi", "muse": "Muse",
-		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy",
-		"zcode": "ZCode",
-		"nous":  "Nous Research", "glm": "Zai GLM Coding",
+		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy", "workbuddy": "WorkBuddy",
+		"zcode":      "ZCode",
+		"opendesign": "OpenDesign",
+		"nous":       "Nous Research", "glm": "Zai GLM Coding",
+		"opencode-go": "OpenCode Go", "opencode-zen": "OpenCode Zen",
 	}[provider])
 	id := provider + "-" + shortHash(t.access)
 	dataMap := map[string]any{"apiKey": t.access, "accessToken": t.access}

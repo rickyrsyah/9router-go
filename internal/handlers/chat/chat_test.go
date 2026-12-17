@@ -20,6 +20,11 @@ import (
 
 func setupChatTestDB(t testing.TB) (*sql.DB, func()) {
 	t.Helper()
+	// The latency-weighted pick reads package-global EWMA samples keyed by
+	// connection id: tests reuse ids like conn-ds-1 across the suite, so a
+	// sample an earlier test recorded reorders this test's pick. Clearing
+	// here covers every test that opens the shared fixture.
+	resetLatencySamples()
 	tmpFile, err := os.CreateTemp("", "test_chat_*.sqlite")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
@@ -1182,6 +1187,7 @@ func TestGetProviderConfig_ProviderNode(t *testing.T) {
 func TestHandleChatCompletions_ComboFallback(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
+	clearSeededConns(t, database)
 
 	// Mock upstream 1: returns 500 (will be tried first)
 	failingUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1208,7 +1214,7 @@ func TestHandleChatCompletions_ComboFallback(t *testing.T) {
 	}))
 	defer succeedingUpstream.Close()
 
-	// Insert mock connections for both upstreams (high priority so they get picked)
+	// Insert mock connections for both upstreams
 	failingData, _ := json.Marshal(map[string]any{
 		"apiKey":  "sk-failing-key",
 		"baseUrl": failingUpstream.URL,

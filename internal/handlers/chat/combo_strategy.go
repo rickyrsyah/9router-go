@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/providers"
 )
 
 // NormalizeComboWeights validates and normalizes weights for the given model list.
@@ -235,18 +238,31 @@ func (h *ChatHandler) applyComboStrategyWithSeats(ctx context.Context, strategy 
 
 // conversationFingerprint identifies a conversation across its turns.
 //
-// The FIRST user message is the anchor: it is written once when the conversation
-// starts and never changes as the history grows, whereas hashing the whole
-// message list would produce a new key on every turn. Providers that bind a
-// conversation to the account that opened it refuse a later turn arriving from a
-// different account, so the rotation state has to be keyed by something stable
-// for the conversation's life.
+// Claude Code sends the conversation's own session id in metadata.user_id
+// (the cloak's JSON object, or a bare "claude:"-prefixed id). That id is
+// written once and never changes as the history grows, so when the body
+// carries one it is the anchor. An agentic client's FIRST user message is
+// not: tool results and <system-reminder> blocks ride along and are rewritten
+// every turn, so hashing the raw content mints a new key per turn and the
+// per-conversation pin never engages — the exact failure behind the free-pi
+// ownership 403s on Claude Code deep-research runs. Without a metadata id,
+// only the client's own typed text (plainUserText) is hashed, with the raw
+// content as the fallback for turns carrying no typed text (image-only).
 //
-// Returns "" when the body carries no user message, which leaves the caller on
-// the per-combo key rather than inventing an identity.
+// Providers that bind a conversation to the account that opened it refuse a
+// later turn arriving from a different account, so the rotation state has to
+// be keyed by something stable for the conversation's life.
+//
+// Returns "" when the body carries neither a metadata session nor a user
+// message, which leaves the caller on the per-combo key rather than inventing
+// an identity.
 func conversationFingerprint(body []byte) string {
 	if len(body) == 0 {
 		return ""
+	}
+	if sid := claudeSessionIDFromBody(body); sid != "" {
+		sum := sha256.Sum256([]byte("claude-session:" + sid))
+		return "cs:" + hex.EncodeToString(sum[:16])
 	}
 	var req struct {
 		Messages []struct {
@@ -261,10 +277,80 @@ func conversationFingerprint(body []byte) string {
 		if m.Role != "user" || len(m.Content) == 0 {
 			continue
 		}
+		if text := plainUserText(m.Content); text != "" {
+			sum := sha256.Sum256([]byte(text))
+			return hex.EncodeToString(sum[:16])
+		}
 		sum := sha256.Sum256(m.Content)
 		return hex.EncodeToString(sum[:16])
 	}
 	return ""
+}
+
+// withConversationSession lifts a stable conversation identity into the
+// request's session slot when the client carried none (no session header and
+// no Claude metadata session) and the resolved target binds conversations to
+// accounts.
+//
+// Session affinity — the picker and both fallback loops — keys on this slot
+// alone, so a client like Kilo Code, which sends neither header identity on
+// the Messages lane, rotated accounts between turns and every later turn was
+// refused by the account that did not open it. The combo seat pin already
+// used conversationFingerprint; the account pin now reads the same identity.
+// Gated on the registry's BindsConversations declaration so no other
+// provider's session semantics change.
+func withConversationSession(ctx context.Context, modelInfo *ModelInfo, body []byte) context.Context {
+	if ctx == nil || modelInfo == nil || handlerutil.GetSessionID(ctx) != "" {
+		return ctx
+	}
+	binds := providers.BindsConversations(modelInfo.Provider)
+	if !binds && len(modelInfo.ComboModels) > 0 {
+		binds = comboBindsConversations(modelInfo.ComboModels)
+	}
+	if !binds {
+		return ctx
+	}
+	if fp := conversationFingerprint(body); fp != "" {
+		return handlerutil.WithSessionID(ctx, fp)
+	}
+	return ctx
+}
+
+// plainUserText returns the client's own words in a user message: a plain
+// string, or the text blocks of a content array with tool_result blocks and
+// <system-reminder> blocks skipped. Tool results and reminders are injected
+// by the harness and change every turn, so including them would re-key the
+// conversation each request; the typed text the human wrote does not change.
+// An array with no typed text returns "" and the caller hashes the raw
+// content instead, preserving the old behaviour for image-only turns.
+func plainUserText(content jsontext.Value) string {
+	var s string
+	if err := json.Unmarshal(content, &s); err == nil {
+		if strings.TrimSpace(s) == "" {
+			return ""
+		}
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(content, &parts); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if p.Type != "text" && p.Type != "" {
+			continue
+		}
+		text := strings.TrimSpace(p.Text)
+		if text == "" || strings.HasPrefix(text, "<system-reminder>") {
+			continue
+		}
+		b.WriteString(text)
+		b.WriteByte('\n')
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // applyComboStrategyForConversation is applyComboStrategyWithSeats with the

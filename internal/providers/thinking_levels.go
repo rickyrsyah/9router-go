@@ -139,6 +139,12 @@ var patternThinking = []thinkingPattern{
 	// mimo-v2.5-pro on opencode-go rejects reasoning_effort "max" (probed live);
 	// v2.5 accepts it.
 	{Pattern: "*mimo*v2.5-pro*", Levels: []string{"none", "low", "medium", "high", "xhigh"}},
+	// Command Code (Provider API): deepseek-v4.1-flash* supports none/low/high/max
+	// (omitting medium/xhigh), while deepseek-v4-pro / v4-flash take none/high/max.
+	{Provider: "commandcode-goat", Pattern: "*deepseek-v4.1-flash*", Levels: []string{"none", "low", "high", "max"}},
+	{Provider: "cmc-goat", Pattern: "*deepseek-v4.1-flash*", Levels: []string{"none", "low", "high", "max"}},
+	{Provider: "commandcode-goat", Pattern: "*deepseek-v4*", Levels: []string{"none", "high", "max"}},
+	{Provider: "cmc-goat", Pattern: "*deepseek-v4*", Levels: []string{"none", "high", "max"}},
 	// DeepSeek v4.* (Alibaba MaaS, probed live): effort low|medium|high|xhigh|max
 	// all 200 via output_config.effort; "none" is a 400 on the anthropic route
 	// (disable thinking instead). none kept for the picker = disable.
@@ -171,6 +177,12 @@ var patternThinking = []thinkingPattern{
 	{Provider: "codebuddy-cn", Pattern: "hy4-preview", Levels: []string{"high"}},
 	// codebuddy-intl rides the same gateway catalog, so its deepseek levels match.
 	{Provider: "codebuddy-intl", Pattern: "deepseek-v4*", Levels: []string{"low", "high", "xhigh"}},
+	// MiniMax direct API-key lane: M4 takes the five adaptive efforts and
+	// cannot switch thinking off; older models keep their wire defaults.
+	// Provider-qualified so a same-named model on another lane (minimax-code
+	// M3) keeps its own set. Upstream 7bf4dac6.
+	{Provider: "minimax", Pattern: "MiniMax-M4", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
+	{Provider: "minimax-cn", Pattern: "MiniMax-M4", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	// MiniMax Code (mcode) — adaptive effort via output_config.effort. M3.1
 	// always thinks (no none) and offers the five efforts; M3 is switchable
 	// with none/high only. The M2.7 pair takes no pattern and falls through to

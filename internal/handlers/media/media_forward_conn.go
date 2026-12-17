@@ -186,6 +186,16 @@ func (h *MediaHandler) tryMediaForwardConn(
 		targetURL = specstreamURL
 		attemptBody = nil
 	}
+	// Desearch is also a GET-on-query-string vendor: ?query=...&start=...
+	// (offset 0-100), no body accepted.
+	if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && modelInfo.Provider == "desearch" {
+		desearchURL, derr := desearchSearchParams(targetURL, body)
+		if derr != nil {
+			return &mediaForwardAttemptErr{status: http.StatusBadRequest, jsonMsg: derr.Error(), retryable: false}
+		}
+		targetURL = desearchURL
+		attemptBody = nil
+	}
 	if endpoint == "/v1/search" && modelInfo.Provider == "keenable" {
 		// Keenable rejects unknown params (model, mode). Forward only query.
 		var sReq struct {
@@ -347,7 +357,7 @@ func (h *MediaHandler) tryMediaForwardConn(
 		}
 		if shouldRotate && conn != nil && h.Repo != nil && !handlerutil.IsProbeContext(r.Context()) {
 			cooldownSec := max(classification.CooldownMs/1000, 1)
-			_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, modelInfo.Model, cooldownSec, classification.NewBackoffLevel)
+			_ = h.Repo.LockConnectionModel(r.Context(), conn.ID, mediaFailureLockModel(endpoint, modelInfo.Provider, modelInfo.Model), cooldownSec, classification.NewBackoffLevel)
 		}
 		return &mediaForwardAttemptErr{
 			status:    resp.StatusCode,
@@ -365,7 +375,7 @@ func (h *MediaHandler) tryMediaForwardConn(
 		if h.Repo != nil {
 			_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
 			if !handlerutil.IsProbeContext(r.Context()) {
-				_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, modelInfo.Model)
+				_ = h.Repo.UnlockConnectionModel(r.Context(), conn.ID, mediaFailureLockModel(endpoint, modelInfo.Provider, modelInfo.Model))
 			}
 		}
 		latencyMs := time.Since(start).Milliseconds()

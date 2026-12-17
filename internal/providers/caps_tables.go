@@ -1,5 +1,7 @@
 package providers
 
+import "sync"
+
 var DefaultCapabilities = Capabilities{
 	Vision:             false,
 	PDF:                false,
@@ -104,11 +106,11 @@ var modelCapabilities = map[string]Capabilities{
 	"claude-sonnet-5-thinking":         {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-sonnet-5-agentic":          {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
 	"claude-sonnet-5-thinking-agentic": {Vision: true, PDF: true, Reasoning: true, Search: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 1000000, MaxOutput: 128000},
-	// Upstream MODEL_CAPABILITIES declares tools:false for this image model
+	// MODEL_CAPABILITIES declares tools:false for this image model
 	// (open-sse/providers/capabilities.js): an image endpoint takes no
-	// function declarations, and the plain-bool merge cannot publish an
-	// omitted false once the default flows through.
-	"gpt-image-1": {ImageOutput: true, Tools: false},
+	// function declarations. ToolsDeclared carries that verdict through the
+	// merge, which would otherwise OR in the default's Tools:true.
+	"gpt-image-1": {ImageOutput: true, ToolsDeclared: explicitBool(false)},
 	// Agnes AI (apihub.agnes-ai.com). Both ids take text AND image URLs, so
 	// without these rows every Agnes request resolved through
 	// DefaultCapabilities (vision:false) and the image blocks were stripped
@@ -398,8 +400,28 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"gpt-image-2.5":          {ImageOutput: true, Tools: true},
 		"gpt-image-2.5-flare":    {ImageOutput: true, Tools: true},
 		"gpt-image-2.5-sunburst": {ImageOutput: true, Tools: true},
+		"gpt-image-2.6-flare":    {ImageOutput: true, Tools: true},
+		"gpt-image-2.6-sunburst": {ImageOutput: true, Tools: true},
 		"gpt-image-2":            {ImageOutput: true, Tools: true},
 		"gpt-image-1.5":          {ImageOutput: true, Tools: true},
+	},
+	// ChatGPT (plan) — the same OpenAI model family as the codex table above,
+	// reached through the public Responses API on the plan quota. The windows
+	// are the Codex-verified ones for the shared ids (OpenAI's own
+	// measurements for this family); the [1m] codex variants do not exist on
+	// the plan lane, so the plan table carries only base ids.
+	"chatgpt": {
+		"gpt-6.3-astra": codexGpt56Caps(272000),
+		"gpt-6.2-sol":   codexGpt56Caps(272000),
+		"gpt-6.2-astra": codexGpt56Caps(272000),
+		"gpt-6.1-sol":   codexGpt56Caps(272000),
+		"gpt-6.1-terra": codexGpt56Caps(500000),
+		"gpt-6-sol":     codexGpt56Caps(272000),
+		"gpt-6-astra":   codexGpt56Caps(272000),
+		"gpt-6-luna":    codexGpt56Caps(272000),
+		"gpt-5.6-sol":   codexGpt56Caps(372000),
+		"gpt-5.6-terra": codexGpt56Caps(272000),
+		"gpt-5.6-luna":  codexGpt56Caps(272000),
 	},
 	// Catalog mirrors the codebuddy.cn product-config payload, snapshot
 	// 2026-09-30 (upstream #4614). ContextWindow AND MaxOutput are both
@@ -542,6 +564,11 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"claude-sonnet":            {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
 		"claude-opus":              {Vision: true, Reasoning: true, Tools: true, ContextWindow: 1000000},
 	},
+	// MiniMax direct API-key lane: M4 accepts output_config.effort like the
+	// mcode lane while older MiniMax models still drop it upstream (7bf4dac6).
+	"minimax": {
+		"MiniMax-M4": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 262144},
+	},
 	// MiniMax Code (mcode) credits lane — Anthropic messages on the mavis
 	// gateway, thinking as adaptive effort via output_config.effort
 	// (claude-adaptive). Limits are the static catalog magpie's minimax plugin
@@ -675,7 +702,13 @@ func init() {
 	// thinking level for a model that has none is the outcome the override
 	// exists to prevent.
 	geminiWebLiteCaps := Capabilities{Vision: true, Tools: true, ThinkingFormat: "gemini-level", ThinkingCanDisable: new(false)}
+	// gemini-image (the image composer upstream added to the web registry,
+	// decolua/9router@5f925cf9, kind image, params n/size) takes an image
+	// input like the chat surface and emits one, carries no thinking level
+	// of its own, and keeps the shared *gemini*image* window.
+	geminiWebImageCaps := Capabilities{Vision: true, ImageOutput: true, Tools: true, ContextWindow: 1048576}
 	providerCapabilities["gemini-web"] = map[string]Capabilities{
+		"gemini-image":          geminiWebImageCaps,
 		"gemini-3.1-pro":        geminiWebCaps,
 		"gemini-3.7-flash":      geminiWebCaps,
 		"gemini-3.1-flash-lite": geminiWebLiteCaps,
@@ -687,6 +720,26 @@ func init() {
 		"gemini-4-argon":        geminiWebCaps,
 		"gemini-hydrogen":       geminiWebCaps,
 		"gemini-4-hydrogen":     geminiWebCaps,
+	}
+
+	providerCapabilities["google-ai-plan"] = map[string]Capabilities{
+		// Flash-Lite on the Google AI Ultra plan (upstream decolua/9router
+		// d661a58a capabilities.js). The unversioned alias tracks the newest
+		// Flash-Lite: without this exact row it matched the generic *gemini*
+		// pattern (vision + search, no reasoning, no output limit). Upstream
+		// declares no per-model entry for the plan's other models — they resolve
+		// through the shared Gemini tables exactly as upstream's PATTERN rows do.
+		"gemini-flash-lite-latest": {
+			Vision:             true,
+			AudioInput:         true,
+			VideoInput:         true,
+			Reasoning:          true,
+			Search:             true,
+			ThinkingFormat:     "gemini-level",
+			ThinkingCanDisable: new(false),
+			ContextWindow:      1048576,
+			MaxOutput:          65536,
+		},
 	}
 
 	providerCapabilities["opencode-go"] = map[string]Capabilities{
@@ -755,6 +808,9 @@ func init() {
 	// table rather than restating it (upstream
 	// PROVIDER_CAPABILITIES["minimax-code-global"] = PROVIDER_CAPABILITIES["minimax-code"]).
 	providerCapabilities["minimax-code-global"] = providerCapabilities["minimax-code"]
+	// The CN direct lane serves the same catalog as the global one (upstream
+	// PROVIDER_CAPABILITIES["minimax-cn"] = PROVIDER_CAPABILITIES.minimax).
+	providerCapabilities["minimax-cn"] = providerCapabilities["minimax"]
 
 	// zcode: ZCode start-plan lane. The gateway accepts the Anthropic Messages
 	// wire with the same GLM models as the apikey lane; thinking follows the
@@ -967,18 +1023,24 @@ func init() {
 // capability flags and thinking shape still resolve through the normal chain,
 // which is why this is not expressed as a providerCapabilities row (those win
 // over patterns and would drag their thinking format along).
-var providerTokenLimits = map[string]map[string][2]int{
-	// CodeBuddy's product-config catalog, the same figures codebuddy-cn
-	// declares in providerCapabilities. codebuddy-intl serves the same ids
-	// but resolves its own thinking levels, so only the limits are shared.
-	"codebuddy-intl": {
-		"glm-5.2":             {1000000, 131072},
-		"glm-5.1":             {200000, 48000},
-		"glm-5.3":             {1000000, 131072},
-		"glm-5.3-flash":       {1000000, 131072},
-		"minimax-m3":          {512000, 524288},
-		"kimi-k2.5":           {164000, 32000},
-		"deepseek-v4-pro":     {1000000, 393216},
-		"deepseek-v4.1-flash": {1000000, 393216},
-	},
-}
+//
+// The table is read on the caps path and written by live-catalogue
+// registration (RegisterProviderTokenLimits), so both sides take this lock.
+var (
+	providerTokenLimitsMu sync.RWMutex
+	providerTokenLimits   = map[string]map[string][2]int{
+		// CodeBuddy's product-config catalog, the same figures codebuddy-cn
+		// declares in providerCapabilities. codebuddy-intl serves the same ids
+		// but resolves its own thinking levels, so only the limits are shared.
+		"codebuddy-intl": {
+			"glm-5.2":             {1000000, 131072},
+			"glm-5.1":             {200000, 48000},
+			"glm-5.3":             {1000000, 131072},
+			"glm-5.3-flash":       {1000000, 131072},
+			"minimax-m3":          {512000, 524288},
+			"kimi-k2.5":           {164000, 32000},
+			"deepseek-v4-pro":     {1000000, 393216},
+			"deepseek-v4.1-flash": {1000000, 393216},
+		},
+	}
+)

@@ -41,6 +41,19 @@ func (h *DashboardHandler) HandleExportDatabase(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// ?scope=<sections>&provider=<ids> scopes the download by section and
+	// provider (9router-pro pro.5). An unknown section is refused: a typo
+	// would otherwise download a near-empty backup, and restoring one
+	// destroys what it does not carry. An unknown provider is not an error
+	// — it simply exports no rows of that kind.
+	for _, section := range csvList(r.URL.Query().Get("scope")) {
+		if _, ok := backupSectionKeys[section]; !ok {
+			writePlainError(w, http.StatusBadRequest, "unknown backup section: "+section)
+			return
+		}
+	}
+	applyExportScope(payload, r.URL.Query())
+
 	nowStr := time.Now().Format("2006-01-02")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="9router-backup-%s.json"`, nowStr))
 	handlerutil.WriteJSONIndented(w, http.StatusOK, payload)
@@ -100,8 +113,21 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	scope := scopeFromPayload(payload)
+	payloadKeysInScope(payload, scope)
 	dryRun := isDryRun(r)
-	report, err := h.importDatabase(r.Context(), payload, dryRun)
+	if !dryRun {
+		// Every import first takes a safety snapshot: the restore wipes the
+		// dashboard tables, so a payload that turns out wrong must leave the
+		// pre-import state recoverable (9router-pro pro.3/pro.5). Refusing
+		// beats importing without one — an unwritable snapshots directory
+		// means an unwritable backup strategy.
+		if _, err := h.writeSnapshot(r.Context(), snapshotPrefixSafety, safetySnapshotKeep); err != nil {
+			writePlainError(w, http.StatusInternalServerError, "Failed to write safety snapshot")
+			return
+		}
+	}
+	report, err := h.importDatabase(r.Context(), payload, scope, dryRun)
 	if err != nil {
 		writePlainError(w, http.StatusBadRequest, err.Error())
 		return
@@ -132,6 +158,9 @@ type databaseExport struct {
 	CustomModels        []any            `json:"customModels"`
 	MitmAlias           map[string]any   `json:"mitmAlias"`
 	Pricing             map[string]any   `json:"pricing"`
+	// Scope is set when the download was scoped by section or provider. It
+	// is what tells the restore to leave the unscoped tables alone.
+	Scope *backupScope `json:"scope,omitempty"`
 }
 
 // queryer is the read surface shared by *sql.DB and *sql.Tx, so the export
@@ -212,8 +241,11 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 		normalizeBool(row, "isActive")
 	}
 
+	// The note rides with the row: it is editable metadata the operator keeps
+	// alongside the name (#2626), and a backup that dropped it would silently
+	// strip the annotation on restore.
 	if out.APIKeys, err = selectRows(tx,
-		`SELECT id, key, name, machineId, isActive, createdAt,
+		`SELECT id, key, name, note, machineId, isActive, createdAt,
 		        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
 		        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff
 		   FROM apiKeys`); err != nil {
@@ -290,13 +322,15 @@ func getSettingsRawTx(ctx context.Context, tx *sql.Tx) (map[string]any, error) {
 }
 
 // importDatabase wipes the dashboard tables and restores a backup payload,
-// matching Next's importDb transaction.
+// matching Next's importDb transaction. A scoped payload (scope from the
+// backup file) wipes and restores only its sections; an unscoped one keeps
+// the full wipe every section of the database expects.
 //
 // A dry run walks the identical transaction and rolls it back, so the report
 // describes what a real import would do without writing anything. Rolling back
 // is what makes that true: every statement runs, so a payload that would fail
 // halfway fails here too instead of looking clean.
-func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[string]any, dryRun bool) (map[string]any, error) {
+func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[string]any, scope backupScope, dryRun bool) (map[string]any, error) {
 	rawDB := h.Repo.RawDB()
 	tx, err := rawDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -312,20 +346,8 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		return nil, err
 	}
 
-	wipes := []string{
-		`DELETE FROM settings`,
-		`DELETE FROM providerConnections`,
-		`DELETE FROM providerNodes`,
-		`DELETE FROM proxyPools`,
-		`DELETE FROM apiKeys`,
-		// Without this the access rows outlive their key and accumulate as
-		// orphans after every import.
-		`DELETE FROM api_key_model_access`,
-		`DELETE FROM combos`,
-		`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`,
-	}
-	for _, stmt := range wipes {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+	for _, wipe := range importWipes(scope) {
+		if _, err := tx.ExecContext(ctx, wipe.stmt, wipe.args...); err != nil {
 			return nil, err
 		}
 	}
@@ -442,18 +464,18 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			continue
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt,
+			`INSERT INTO apiKeys(id, key, name, note, machineId, isActive, createdAt,
 			        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
 			        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET
-			 key=excluded.key, name=excluded.name, machineId=excluded.machineId, isActive=excluded.isActive,
+			 key=excluded.key, name=excluded.name, note=excluded.note, machineId=excluded.machineId, isActive=excluded.isActive,
 			 createdAt=excluded.createdAt, rateLimitRPM=excluded.rateLimitRPM, rateLimitTPM=excluded.rateLimitTPM,
 			 rateLimitConcurrency=excluded.rateLimitConcurrency, tokenQuota=excluded.tokenQuota,
 			 queueTimeoutMs=excluded.queueTimeoutMs, limitMicros=excluded.limitMicros,
 			 limitTokens=excluded.limitTokens, budgetPeriod=excluded.budgetPeriod,
 			 alertPct=excluded.alertPct, hardCutoff=excluded.hardCutoff`,
-			k["id"], k["key"], stringDefault(k["name"], nil), stringDefault(k["machineId"], nil),
+			k["id"], k["key"], stringDefault(k["name"], nil), stringDefault(k["note"], nil), stringDefault(k["machineId"], nil),
 			boolValue(k["isActive"]), stringDefault(k["createdAt"], nowISO()),
 			// A restored key must come back with the limits it had: a backup
 			// that silently lifted every rate limit and token quota would turn

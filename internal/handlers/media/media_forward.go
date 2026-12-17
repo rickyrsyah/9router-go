@@ -189,6 +189,18 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				}
 			}
 
+			// Gemini STT (whole-file REST): the native generateContent lane.
+			// The generic forward dialled the OpenAI multipart route Google
+			// answers 404.
+			if isTranscriptionEndpoint(endpoint) && (subInfo.Provider == "gemini" || subInfo.Provider == "gm") {
+				if err := h.handleGeminiSTT(w, r, body, subInfo); err == nil {
+					return
+				} else {
+					lastErr = err.Error()
+					continue
+				}
+			}
+
 			// UC web image: the persona image API needs a minted Clerk session,
 			// not a bearer key, so the generic forward cannot reach it.
 			if isImageEndpoint(endpoint) && (subInfo.Provider == "uc-web" || subInfo.Provider == "uc") {
@@ -264,6 +276,24 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 					return
 				}
 				lastErr = laneErr.Error()
+				continue
+			}
+
+			// xAI file transcription: the native Grok wire takes
+			// model-first, file-last multipart at a fixed base URL, so
+			// the OpenAI-compatible rebuild cannot serve it (upstream
+			// sttCore.js transcribeXai, daba1e00).
+			if isTranscriptionEndpoint(endpoint) && (subInfo.Provider == "xai") {
+				laneErr := h.handleXaiSTT(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr = laneErr.Error()
+				lastStatus = http.StatusBadGateway
+				var stErr *xaiSTTError
+				if errors.As(laneErr, &stErr) {
+					lastStatus = stErr.status
+				}
 				continue
 			}
 
@@ -349,6 +379,18 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 					continue
 				}
 				targetURL = specstreamURL
+				finalBody = nil
+			}
+			// Desearch is also a GET-on-query-string vendor: ?query=...&start=...
+			// (offset 0-100), no body accepted.
+			if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && subInfo.Provider == "desearch" {
+				desearchURL, derr := desearchSearchParams(targetURL, body)
+				if derr != nil {
+					lastErr = derr.Error()
+					lastStatus = http.StatusBadRequest
+					continue
+				}
+				targetURL = desearchURL
 				finalBody = nil
 			}
 			req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))
@@ -578,6 +620,30 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		providers.ResolveModelTransport(modelInfo.Provider, modelInfo.Model) == providers.TransportGeminiLive {
 		if err := h.handleGeminiLiveSTT(w, r, body, modelInfo); err != nil {
 			writeLiveSTTError(w, err)
+		}
+		return
+	}
+
+	// Gemini STT (whole-file REST): the native generateContent lane. The
+	// generic forward dialled the OpenAI multipart route Google answers 404.
+	if isTranscriptionEndpoint(endpoint) && (modelInfo.Provider == "gemini" || modelInfo.Provider == "gm") {
+		if err := h.handleGeminiSTT(w, r, body, modelInfo); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+
+	// xAI file transcription: the native Grok wire takes model-first,
+	// file-last multipart at a fixed base URL, so the OpenAI-compatible
+	// rebuild cannot serve it (upstream sttCore.js transcribeXai, daba1e00).
+	if isTranscriptionEndpoint(endpoint) && (modelInfo.Provider == "xai") {
+		if err := h.handleXaiSTT(w, r, body, modelInfo); err != nil {
+			var stErr *xaiSTTError
+			if errors.As(err, &stErr) {
+				handlerutil.WriteJSONError(w, stErr.status, stErr.message)
+			} else {
+				handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
+			}
 		}
 		return
 	}

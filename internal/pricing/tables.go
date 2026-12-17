@@ -19,11 +19,11 @@ var (
 		"auto":                       {InputPer1M: 2, OutputPer1M: 8, CachedPer1M: 1, ReasoningPer1M: 12, CacheCreationPer1M: 2},
 		"claude-3-5-sonnet-20241022": {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 1.5, ReasoningPer1M: 15, CacheCreationPer1M: 3},
 		"claude-fable-5":             {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
-		"claude-fable-5-1":           {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
+		"claude-fable-5-1":           {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 0.25, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
 		"claude-fable-5-2":           {InputPer1M: 8, OutputPer1M: 40, CachedPer1M: 0.2, ReasoningPer1M: 40, CacheCreationPer1M: 10},
 		"claude-haiku-4-5-20251001":  {InputPer1M: 1, OutputPer1M: 5, CachedPer1M: 0.1, ReasoningPer1M: 5, CacheCreationPer1M: 1.25},
 		"claude-haiku-4.5":           {InputPer1M: 0.5, OutputPer1M: 2.5, CachedPer1M: 0.05, ReasoningPer1M: 3.75, CacheCreationPer1M: 0.5},
-		"claude-haiku-5-5":           {InputPer1M: 0.1, OutputPer1M: 0.5, CachedPer1M: 0.01, ReasoningPer1M: 0.5, CacheCreationPer1M: 0.125},
+		"claude-haiku-5-5":           {InputPer1M: 0.1, OutputPer1M: 0.5, CachedPer1M: 0.01, ReasoningPer1M: 0.5, CacheCreationPer1M: 0.125, LongContext: &LongContextPricing{Threshold: 100_000, InputPer1M: 0.5, OutputPer1M: 2.5, CachedPer1M: 0.05, ReasoningPer1M: 2.5, CacheCreationPer1M: 0.625}},
 		"claude-opus-4-20250514":     {InputPer1M: 15, OutputPer1M: 25, CachedPer1M: 7.5, ReasoningPer1M: 112.5, CacheCreationPer1M: 15},
 		"claude-opus-4-5-20251101":   {InputPer1M: 5, OutputPer1M: 25, CachedPer1M: 0.5, ReasoningPer1M: 25, CacheCreationPer1M: 6.25},
 		"claude-opus-4-5-thinking":   {InputPer1M: 5, OutputPer1M: 25, CachedPer1M: 0.5, ReasoningPer1M: 37.5, CacheCreationPer1M: 5},
@@ -38,6 +38,9 @@ var (
 		"claude-opus-5-5-medium":     {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 5},
 		"claude-opus-5-5-low":        {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 5},
 		"claude-opus-5-5-max":        {InputPer1M: 4, OutputPer1M: 20, CachedPer1M: 0.2, ReasoningPer1M: 20, CacheCreationPer1M: 5},
+		"claude-mythos-5-2":          {InputPer1M: 8, OutputPer1M: 40, CachedPer1M: 0.2, ReasoningPer1M: 40, CacheCreationPer1M: 10},
+		"claude-mythos-5-1":          {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 0.25, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
+		"claude-mythos-5":            {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
 		"claude-sonnet-4":            {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 0.3, ReasoningPer1M: 22.5, CacheCreationPer1M: 3},
 		"claude-sonnet-4-20250514":   {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 1.5, ReasoningPer1M: 15, CacheCreationPer1M: 3},
 		"claude-sonnet-4-5-20250929": {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 0.3, ReasoningPer1M: 15, CacheCreationPer1M: 3.75},
@@ -45,12 +48,12 @@ var (
 		"claude-sonnet-4.5":          {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 0.3, ReasoningPer1M: 22.5, CacheCreationPer1M: 3},
 		"claude-sonnet-4.6":          {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 0.3, ReasoningPer1M: 22.5, CacheCreationPer1M: 3},
 		"claude-sonnet-5":            {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"claude-sonnet-5-5":          {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"claude-sonnet-5-5-thinking": {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"claude-sonnet-5-5-high":     {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"claude-sonnet-5-5-medium":   {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"claude-sonnet-5-5-low":      {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"claude-sonnet-5-5-max":      {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
+		"claude-sonnet-5-5":          {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
+		"claude-sonnet-5-5-thinking": {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
+		"claude-sonnet-5-5-high":     {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
+		"claude-sonnet-5-5-medium":   {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
+		"claude-sonnet-5-5-low":      {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
+		"claude-sonnet-5-5-max":      {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
 		"coder-model":                {InputPer1M: 1.5, OutputPer1M: 6, CachedPer1M: 0.75, ReasoningPer1M: 9, CacheCreationPer1M: 1.5},
 		"codestral-latest":           {InputPer1M: 0.3, OutputPer1M: 0.9},
 		"codestral-mamba-latest":     {InputPer1M: 0.15, OutputPer1M: 0.15},
@@ -124,13 +127,15 @@ var (
 		"gpt-5.6-luna":               {InputPer1M: 1, OutputPer1M: 6, CachedPer1M: 0.1, ReasoningPer1M: 6, CacheCreationPer1M: 1},
 		"gpt-5.6-sol":                {InputPer1M: 5, OutputPer1M: 30, CachedPer1M: 0.5, ReasoningPer1M: 30, CacheCreationPer1M: 5},
 		"gpt-5.6-terra":              {InputPer1M: 2.5, OutputPer1M: 15, CachedPer1M: 0.25, ReasoningPer1M: 15, CacheCreationPer1M: 2.5},
-		// OpenAI Standard short-context pricing (developers.openai.com/api/docs/pricing).
-		// Long-context pricing is higher, but this table stores one rate per model.
-		"gpt-6-astra":               {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5},
-		"gpt-6.1-sol":               {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"gpt-6.1-terra":             {InputPer1M: 1, OutputPer1M: 5, CachedPer1M: 0.05, ReasoningPer1M: 5, CacheCreationPer1M: 1.25},
-		"gpt-6-sol":                 {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5},
-		"gpt-6-luna":                {InputPer1M: 0.1, OutputPer1M: 0.5, CachedPer1M: 0.01, ReasoningPer1M: 0.5, CacheCreationPer1M: 0.125},
+		// OpenAI Standard rates with long-context tiers above 272K input tokens (developers.openai.com/api/docs/pricing).
+		"gpt-6-astra":               {InputPer1M: 10, OutputPer1M: 50, CachedPer1M: 1, ReasoningPer1M: 50, CacheCreationPer1M: 12.5, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 20, OutputPer1M: 75, CachedPer1M: 2, ReasoningPer1M: 75, CacheCreationPer1M: 25}},
+		"gpt-6.1-sol":               {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 4, OutputPer1M: 15, CachedPer1M: 0.2, ReasoningPer1M: 15, CacheCreationPer1M: 5}},
+		"gpt-6.2-sol":               {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.1, ReasoningPer1M: 10, CacheCreationPer1M: 2.5, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 4, OutputPer1M: 15, CachedPer1M: 0.2, ReasoningPer1M: 15, CacheCreationPer1M: 5}},
+		"gpt-6.2-astra":             {InputPer1M: 8, OutputPer1M: 40, CachedPer1M: 0.4, ReasoningPer1M: 40, CacheCreationPer1M: 10, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 16, OutputPer1M: 60, CachedPer1M: 0.8, ReasoningPer1M: 60, CacheCreationPer1M: 20}},
+		"gpt-6.3-astra":             {InputPer1M: 8, OutputPer1M: 40, CachedPer1M: 0.4, ReasoningPer1M: 40, CacheCreationPer1M: 10, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 16, OutputPer1M: 60, CachedPer1M: 0.8, ReasoningPer1M: 60, CacheCreationPer1M: 20}},
+		"gpt-6.1-terra":             {InputPer1M: 1, OutputPer1M: 5, CachedPer1M: 0.05, ReasoningPer1M: 5, CacheCreationPer1M: 1.25, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 2, OutputPer1M: 7.5, CachedPer1M: 0.1, ReasoningPer1M: 7.5, CacheCreationPer1M: 2.5}},
+		"gpt-6-sol":                 {InputPer1M: 2, OutputPer1M: 10, CachedPer1M: 0.2, ReasoningPer1M: 10, CacheCreationPer1M: 2.5, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 4, OutputPer1M: 15, CachedPer1M: 0.4, ReasoningPer1M: 15, CacheCreationPer1M: 5}},
+		"gpt-6-luna":                {InputPer1M: 0.1, OutputPer1M: 0.5, CachedPer1M: 0.01, ReasoningPer1M: 0.5, CacheCreationPer1M: 0.125, LongContext: &LongContextPricing{Threshold: 272_000, InputPer1M: 0.2, OutputPer1M: 0.75, CachedPer1M: 0.02, ReasoningPer1M: 0.75, CacheCreationPer1M: 0.25}},
 		"gpt-oss-120b-medium":       {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
 		"grok-code-fast-1":          {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
 		"k3":                        {InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 0.3, ReasoningPer1M: 15, CacheCreationPer1M: 3},
@@ -168,6 +173,15 @@ var (
 
 	// providerPricing overrides the canonical table for one gateway.
 	providerPricing = map[string]map[string]ModelPricing{
+		// MiniMax direct API-key pricing for M4 (upstream 7bf4dac6). Keyed by
+		// provider so the rate resolves before the synced catalog, which may
+		// carry another gateway's numbers for the same id.
+		"minimax": {
+			"MiniMax-M4": {InputPer1M: 0.80, OutputPer1M: 3.10, CachedPer1M: 0.05, ReasoningPer1M: 3.10},
+		},
+		"minimax-cn": {
+			"MiniMax-M4": {InputPer1M: 0.80, OutputPer1M: 3.10, CachedPer1M: 0.05, ReasoningPer1M: 3.10},
+		},
 		"gh": {
 			"gpt-5.3-codex": {InputPer1M: 1.75, OutputPer1M: 14, CachedPer1M: 0.175, ReasoningPer1M: 14, CacheCreationPer1M: 1.75},
 		},

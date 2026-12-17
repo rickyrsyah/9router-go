@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +22,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 	// overload inside the HTTP 200 stream can fail over to another account
 	// instead of committing a stream that dies on its first error frame.
 	if req.IsStream {
-		replay, refusal := peekCodexBootstrap(upstream)
+		replay, refusal := peekCodexBootstrap(upstream, time.Now())
 		if refusal != nil {
 			return refusal
 		}
@@ -202,7 +203,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 	const maxCodexSSEBytes = 10 << 20
 	var sseBuf bytes.Buffer
 	var sseTruncated bool
-	_ = proxy.ScanStream(upstream, func(payload []byte) {
+	scanErr := proxy.ScanStream(upstream, func(payload []byte) {
 		if sseTruncated {
 			return
 		}
@@ -224,6 +225,12 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 	// 200. Parse status/message from the recorded event (default 502).
 	if len(state.UpstreamErr) > 0 && state.OutputLength == 0 && state.ToolCallCount == 0 {
 		return codexUpstreamError(state.UpstreamErr)
+	}
+	// The watchdog aborted a stalled upstream mid-stream (#2322): the buffer
+	// is a fragment, and folding it would serve a truncated answer with a
+	// fabricated finish_reason. Report 502 so combo fallback rotates.
+	if errors.Is(scanErr, proxy.ErrStreamStall) {
+		return proxy.UpstreamFailure(http.StatusBadGateway, stalledWhileBuffering)
 	}
 	converted, ok := sseToOpenAIJSON(sseBuf.Bytes())
 	if !ok {
